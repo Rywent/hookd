@@ -2,6 +2,7 @@ using Hookd.Application.Exceptions;
 using Hookd.Application.Interfaces;
 using Hookd.Domain.Models.Webhook;
 using Hookd.Persistence.Configurations.Webhook;
+using Hookd.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -11,6 +12,12 @@ public class HookdDbContext(DbContextOptions<HookdDbContext> options) : DbContex
 {
     public DbSet<WebhookTask> WebhookTasks => Set<WebhookTask>();
     public DbSet<WebhookDeliveryAttempt> WebhookDeliveryAttempts => Set<WebhookDeliveryAttempt>();
+
+    public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default)
+    {
+        var transaction = await Database.BeginTransactionAsync(ct);
+        return new UnitOfWorkTransaction(transaction);
+    }
 
     public override async Task<int> SaveChangesAsync(CancellationToken ct = default)
     {

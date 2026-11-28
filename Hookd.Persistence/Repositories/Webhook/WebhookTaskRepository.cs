@@ -5,13 +5,18 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hookd.Persistence.Repositories.Webhook;
 
-// Stores webhook tasks in the shared context. The caller saves changes.
+// Stores webhook tasks in the shared context. Claims are written immediately.
 public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepository
 {
     public async Task<WebhookTask?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         return await dbContext.WebhookTasks
             .FindAsync([id], ct);
+    }
+
+    public async Task ReloadAsync(WebhookTask task, CancellationToken ct = default)
+    {
+        await dbContext.Entry(task).ReloadAsync(ct);
     }
 
     public async Task<WebhookTask?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default)
@@ -35,12 +40,30 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
                  (x.ScheduleTime == null || x.ScheduleTime <= utcNow)) ||
                 (x.Status == HookStatus.Retrying &&
                  x.NextAttemptAt != null && x.NextAttemptAt <= utcNow))
+            .Where(x => x.WorkerId == null)
             .OrderBy(x => x.CreatedAt)
             .ThenBy(x => x.Id)
             .Take(batchSize)
             .ToListAsync(ct);
     }
 
+    public async Task<int> TryClaimAsync(Guid taskId, Guid workerId, DateTime utcNow, CancellationToken ct = default)
+    {
+        return await dbContext.WebhookTasks
+            .Where(x => x.Id == taskId)
+            .Where(x => x.WorkerId == null)
+            .Where(x => x.AttemptCount < x.MaxAttempts)
+            .Where(x =>
+                (x.Status == HookStatus.Pending &&
+                 (x.ScheduleTime == null || x.ScheduleTime <= utcNow)) ||
+                (x.Status == HookStatus.Retrying &&
+                 x.NextAttemptAt != null && x.NextAttemptAt <= utcNow))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(x => x.WorkerId, workerId),
+                ct);
+
+
+    }
     public async Task<WebhookTask> AddAsync(WebhookTask task, CancellationToken ct = default)
     {
         var createdTask = await dbContext.WebhookTasks.AddAsync(task, ct);

@@ -11,6 +11,7 @@ public class WebhookTaskProfile : Profile
     {
         CreateMap<WebhookTaskAddRequest, WebhookTask>()
             .ForMember(x => x.Headers, options => options.MapFrom(x => WebhookHeadersMapping.ToJson(x.Headers)))
+            .ForMember(x => x.WorkerId, option => option.Ignore())
             .ForMember(x => x.Id, options => options.Ignore())
             .ForMember(x => x.Status, options => options.Ignore())
             .ForMember(x => x.AttemptCount, options => options.Ignore())

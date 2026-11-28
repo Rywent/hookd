@@ -1,5 +1,5 @@
 using FluentValidation;
-using Hookd.API.BackgroundServices;
+using Hookd.API.BackgroundServices.webhook;
 using Hookd.API.Extensions;
 using Hookd.API.Options;
 using Hookd.Application.Interfaces;
@@ -20,6 +20,7 @@ builder.Services.AddOpenApi();
 
 builder.Services.AddOptions<WebhookDeliveryOptions>()
     .Bind(builder.Configuration.GetSection(WebhookDeliveryOptions.SectionName))
+    .Validate(settings => settings.WorkerCount > 0, "WorkerCount must be greater than zero.")
     .Validate(settings => settings.BatchSize > 0, "BatchSize must be greater than zero.")
     .Validate(settings => settings.IdleDelay > TimeSpan.Zero, "IdleDelay must be greater than zero.")
     .ValidateOnStart();

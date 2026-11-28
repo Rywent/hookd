@@ -6,6 +6,7 @@ namespace Hookd.Domain.Models.Webhook;
 public class WebhookTask
 {
     public Guid Id { get; set; }
+    public Guid? WorkerId { get; set; }
     public string EventType { get; set; } = string.Empty;
     
     public string TargetUrl { get; set; } = string.Empty;

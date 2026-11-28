@@ -2,42 +2,81 @@ using Hookd.API.Options;
 using Hookd.Application.Interfaces.Webhook;
 using Microsoft.Extensions.Options;
 
-namespace Hookd.API.BackgroundServices;
+namespace Hookd.API.BackgroundServices.webhook;
 
 public class WebhookDeliveryBackgroundService(
     IServiceScopeFactory scopeFactory,
     IOptions<WebhookDeliveryOptions> options) : BackgroundService
 {
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var settings = options.Value;
 
-        await RecoverInterruptedTasksAsync(ct);
+        List<Task> workers = new List<Task>();
         
-        while (!ct.IsCancellationRequested)
-        {
-            var processedCount = await RunBatchAsync(settings.BatchSize, ct);
+        await RecoverInterruptedTasksAsync(ct);
 
-            if (processedCount == 0)
+        using var workersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        
+        for (int i = 0; i < settings.WorkerCount; i++)
+        {
+            Task execution = RunWorkerAsync(workersCts);
+            workers.Add(execution);
+        }
+        
+        await Task.WhenAll(workers);
+        
+    }
+
+    private async Task RunWorkerAsync(CancellationTokenSource workersCts)
+    {
+        var ct = workersCts.Token;
+        ct.ThrowIfCancellationRequested();
+        
+        var settings = options.Value;
+        var workerId = Guid.NewGuid();
+        try
+        {
+            while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(settings.IdleDelay, ct);
+                var processedCount = await RunBatchAsync(settings.BatchSize, workerId, ct);
+
+                if (processedCount == 0)
+                {
+                    await Task.Delay(settings.IdleDelay, ct);
+                }
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            workersCts.Cancel();
+            throw;
         }
     }
 
-    private async Task<int> RunBatchAsync(int batchSize, CancellationToken ct)
+    private async Task<int> RunBatchAsync(int batchSize, Guid workerId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        
         await using var scope = scopeFactory.CreateAsyncScope();
 
         var service = scope.ServiceProvider.GetRequiredService<IWebhookTaskService>();
 
-        var processedCount = await service.ProcessTasksAsync(batchSize, ct);
+        var processedCount = await service.ProcessTasksAsync(batchSize, workerId, ct);
         
         return processedCount;
     }
     
     private async Task RecoverInterruptedTasksAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        
         await using var scope = scopeFactory.CreateAsyncScope();
 
         var service = scope.ServiceProvider

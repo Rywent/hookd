@@ -48,6 +48,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             attempt.ErrorMessage = errorMessage;
 
             webhookTask.UpdatedAt = now;
+            webhookTask.WorkerId = null;
             webhookTask.LastStatusCode = null;
             webhookTask.LastResponseBody = null;
             webhookTask.LastError = errorMessage;
@@ -156,7 +157,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
 
 
     // Receives a batch and sequentially triggers the processing of each task.
-    public async Task<int> ProcessTasksAsync(int batchSize, CancellationToken ct = default)
+    public async Task<int> ProcessTasksAsync(int batchSize, Guid workerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         DateTime now = ToDatabasePrecision(DateTime.UtcNow);
@@ -172,37 +173,53 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
 
         foreach (var webhookTask in webhookTasks)
         {
-            await ProcessTaskAsync(webhookTask, ct);
-            processedCount++;
-            
+            if (await ProcessTaskAsync(webhookTask, workerId, ct))
+            {
+                processedCount++;
+            }
         }
         return processedCount;
     }
 
-    private async Task ProcessTaskAsync(WebhookTask webhookTask, CancellationToken ct)
+    private async Task<bool> ProcessTaskAsync(WebhookTask webhookTask, Guid workerId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        
-        var now = ToDatabasePrecision(DateTime.UtcNow);
-        webhookTask.UpdatedAt = now;
-        webhookTask.Status = HookStatus.InProgress;
-        webhookTask.NextAttemptAt = null;
-        webhookTask.AttemptCount++;
 
-        WebhookDeliveryAttempt attempt = new WebhookDeliveryAttempt();
-        attempt.WebhookTaskId = webhookTask.Id;
-        attempt.AttemptNumber = webhookTask.AttemptCount;
-        attempt.StartedAt = now;
-        attempt.FinishedAt = null;
-                
-        await deliveryAttemptRepository.AddAsync(attempt, ct);
+        WebhookDeliveryAttempt attempt;
+        await using (var transaction = await unitOfWork.BeginTransactionAsync(ct))
+        {
+            var claimTime = ToDatabasePrecision(DateTime.UtcNow);
+            var claimed = await taskRepository.TryClaimAsync(webhookTask.Id, workerId, claimTime, ct);
+            if (claimed == 0)
+            {
+                return false;
+            }
+            
+            await taskRepository.ReloadAsync(webhookTask, ct);
 
-        await unitOfWork.SaveChangesAsync(ct);
-                
+            var now = ToDatabasePrecision(DateTime.UtcNow);
+            webhookTask.UpdatedAt = now;
+            webhookTask.Status = HookStatus.InProgress;
+            webhookTask.NextAttemptAt = null;
+            webhookTask.AttemptCount++;
+
+            attempt = new WebhookDeliveryAttempt
+            {
+                WebhookTaskId = webhookTask.Id,
+                AttemptNumber = webhookTask.AttemptCount,
+                StartedAt = now
+            };
+
+            await deliveryAttemptRepository.AddAsync(attempt, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
         var result = await SendWebhookAsync(webhookTask, ct);
         ApplyDeliveryResult(webhookTask, attempt, result);
 
         await unitOfWork.SaveChangesAsync(ct);
+        return true;
     }
 
     private static void ApplyDeliveryResult(WebhookTask webhookTask, WebhookDeliveryAttempt attempt,
@@ -223,6 +240,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         attempt.ResponseBody = TruncateForStorage(result.ResponseBody, 4000);
 
         webhookTask.UpdatedAt = now;
+        webhookTask.WorkerId = null;
         webhookTask.LastStatusCode = attempt.StatusCode;
         webhookTask.LastError = attempt.ErrorMessage;
         webhookTask.LastResponseBody = attempt.ResponseBody;
