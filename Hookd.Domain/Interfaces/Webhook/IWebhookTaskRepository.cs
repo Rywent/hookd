@@ -2,20 +2,32 @@ using Hookd.Domain.Models.Webhook;
 
 namespace Hookd.Domain.Interfaces.Webhook;
 
-// Webhook task storage. Claims are written immediately; other changes are saved by the caller.
-// DeleteAsync returns 0 when missing, or 1 when marked for deletion.
+/// <summary>
+/// Changes are staged for the shared unit of work, except atomic claims.
+/// Delete counts indicate matched entities, not committed database writes.
+/// </summary>
 public interface IWebhookTaskRepository
 {
     Task<WebhookTask?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>
+    /// Replaces tracked values with database values, discarding unsaved changes.
+    /// </summary>
     Task ReloadAsync(WebhookTask task, CancellationToken ct = default);
 
     Task<WebhookTask?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default);
 
-    // Returns tracked tasks that are due, oldest first. Does not claim them for a worker.
+    /// <summary>
+    /// Returns tracked, due Pending or Retrying tasks, oldest first. Selection does not claim them.
+    /// </summary>
     Task<IReadOnlyList<WebhookTask>> GetReadyToProcessAsync(int batchSize, DateTime utcNow,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Claims a still-eligible task with one conditional update. Executes immediately
+    /// and participates in the current transaction, if present.
+    /// </summary>
+    /// <returns>1 when claimed; 0 if missing, ineligible, or already claimed.</returns>
     Task<int> TryClaimAsync(Guid taskId, Guid workerId, DateTime utcNow, CancellationToken ct = default);
 
     Task<WebhookTask> AddAsync(WebhookTask task, CancellationToken ct = default);

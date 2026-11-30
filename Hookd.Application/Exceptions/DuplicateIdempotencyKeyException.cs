@@ -2,7 +2,9 @@ using Hookd.Domain.Models.Webhook;
 
 namespace Hookd.Application.Exceptions;
 
-// Raised by persistence when another task already owns the key.
+/// <summary>
+/// Internal signal used to re-read a task after a database unique-key race.
+/// </summary>
 public class DuplicateIdempotencyKeyException : ConflictException
 {
     public string IdempotencyKey { get; }

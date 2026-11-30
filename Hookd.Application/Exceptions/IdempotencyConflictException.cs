@@ -2,7 +2,6 @@ using Hookd.Domain.Models.Webhook;
 
 namespace Hookd.Application.Exceptions;
 
-// The same key was used with different task creation parameters.
 public class IdempotencyConflictException : ConflictException
 {
     public string IdempotencyKey { get; }

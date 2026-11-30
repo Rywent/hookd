@@ -11,14 +11,19 @@ namespace Hookd.Persistence;
 public class HookdDbContext(DbContextOptions<HookdDbContext> options) : DbContext(options), IUnitOfWork
 {
     public DbSet<WebhookTask> WebhookTasks => Set<WebhookTask>();
+
     public DbSet<WebhookDeliveryAttempt> WebhookDeliveryAttempts => Set<WebhookDeliveryAttempt>();
 
+    /// <inheritdoc/>
     public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default)
     {
         var transaction = await Database.BeginTransactionAsync(ct);
         return new UnitOfWorkTransaction(transaction);
     }
 
+    /// <summary>
+    /// Only idempotency-key uniqueness violations are translated; other database errors propagate.
+    /// </summary>
     public override async Task<int> SaveChangesAsync(CancellationToken ct = default)
     {
         try

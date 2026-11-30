@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hookd.Persistence.Repositories.Webhook;
 
-// Stores webhook tasks in the shared context. Claims are written immediately.
 public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepository
 {
     public async Task<WebhookTask?> GetByIdAsync(Guid id, CancellationToken ct = default)
@@ -14,6 +13,7 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
             .FindAsync([id], ct);
     }
 
+    /// <inheritdoc/>
     public async Task ReloadAsync(WebhookTask task, CancellationToken ct = default)
     {
         await dbContext.Entry(task).ReloadAsync(ct);
@@ -25,13 +25,12 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
             .SingleOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<WebhookTask>> GetReadyToProcessAsync(int batchSize, DateTime utcNow,
         CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
-        // Keep tracking enabled for the caller's status changes.
-        // The first attempt uses ScheduleTime; retries use NextAttemptAt.
         return await dbContext.WebhookTasks
             .AsTracking()
             .Where(x => x.AttemptCount < x.MaxAttempts)
@@ -47,6 +46,7 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
             .ToListAsync(ct);
     }
 
+    /// <inheritdoc/>
     public async Task<int> TryClaimAsync(Guid taskId, Guid workerId, DateTime utcNow, CancellationToken ct = default)
     {
         return await dbContext.WebhookTasks
@@ -64,6 +64,7 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
 
 
     }
+
     public async Task<WebhookTask> AddAsync(WebhookTask task, CancellationToken ct = default)
     {
         var createdTask = await dbContext.WebhookTasks.AddAsync(task, ct);

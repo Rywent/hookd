@@ -57,6 +57,7 @@ public static class ApiExtensions
                 context.Response.Clear();
                 context.Response.StatusCode = statusCode;
                 
+                // Use the runtime type to include validation field errors.
                 await context.Response.WriteAsJsonAsync(problemDetails, problemDetails.GetType(),
                     options: null, contentType: "application/problem+json",
                     cancellationToken: context.RequestAborted);

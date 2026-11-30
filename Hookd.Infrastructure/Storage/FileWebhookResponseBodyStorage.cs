@@ -8,6 +8,7 @@ namespace Hookd.Infrastructure.Storage;
 
 public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions> options) : IWebhookResponseBodyStorage
 {
+    /// <inheritdoc/>
     public async Task<StoredBodyResponse> SaveAsync(Guid attemptId, Stream body, CancellationToken ct = default)
     {
         var settings = options.Value;
@@ -24,6 +25,7 @@ public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions>
 
         Directory.CreateDirectory(settings.RootPath);
         
+        // The final file name must never expose a partially copied body.
         var tempPath = path + ".tmp";
 
         try
@@ -43,6 +45,7 @@ public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions>
                 sizeBytes = fileStream.Length;
             }
 
+            // Close before renaming; open handles can block the move on Windows.
             File.Move(tempPath, path);
 
             return new StoredBodyResponse
@@ -60,7 +63,7 @@ public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions>
             catch (Exception ex) when (
                 ex is IOException or UnauthorizedAccessException)
             {
-                // потом залогируем
+                // log 
             }
 
             throw;

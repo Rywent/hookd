@@ -3,6 +3,7 @@ namespace Hookd.Application.Exceptions;
 public class ConflictException : BusinessException
 {
     public string ResourceType { get; }
+
     public string ConflictField { get; }
 
     public ConflictException(string resourceType, string field, string? customMessage = null,

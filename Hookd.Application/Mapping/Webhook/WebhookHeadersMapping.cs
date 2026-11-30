@@ -2,7 +2,6 @@ using System.Text.Json;
 
 namespace Hookd.Application.Mapping.Webhook;
 
-// Converts header objects to and from database JSON.
 public static class WebhookHeadersMapping
 {
     public static string? ToJson(Dictionary<string, string>? headers)
@@ -18,6 +17,9 @@ public static class WebhookHeadersMapping
             : new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Compares names case-insensitively and values exactly; JSON property order is ignored.
+    /// </summary>
     public static bool AreEqual(string? first, string? second)
     {
         var firstHeaders = FromJson(first);

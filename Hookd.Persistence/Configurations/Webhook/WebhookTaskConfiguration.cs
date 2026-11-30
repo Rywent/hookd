@@ -6,6 +6,9 @@ namespace Hookd.Persistence.Configurations.Webhook;
 
 public class WebhookTaskConfiguration : IEntityTypeConfiguration<WebhookTask>
 {
+    /// <summary>
+    /// Also used to recognize the specific constraint violation during task creation.
+    /// </summary>
     public const string IdempotencyKeyIndexName = "IX_WebhookTasks_IdempotencyKey";
 
     public void Configure(EntityTypeBuilder<WebhookTask> builder)

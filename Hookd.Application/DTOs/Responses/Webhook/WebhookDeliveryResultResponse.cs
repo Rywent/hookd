@@ -7,10 +7,18 @@ public class WebhookDeliveryResultResponse
 {
     public HttpStatusCode? StatusCode { get; init; }
     
+    /// <summary>
+    /// Null if response storage was not confirmed; an empty response produces a zero-byte file.
+    /// </summary>
     public StoredBodyResponse? StoredBody { get; init; }
+
     public string? ErrorMessage { get; init; }
+
     public WebhookDeliveryErrorKind ErrorKind { get; init; }
     
+    /// <summary>
+    /// Includes response reading and storage, not only HTTP header latency.
+    /// </summary>
     public double ElapsedMilliseconds { get; init; }
 
     public bool IsSuccess => ErrorKind == WebhookDeliveryErrorKind.None && StatusCode.HasValue &&

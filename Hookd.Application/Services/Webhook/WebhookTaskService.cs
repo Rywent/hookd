@@ -22,6 +22,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
+    /// <inheritdoc/>
     public async Task RecoverInterruptedTasksAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -40,6 +41,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             ct.ThrowIfCancellationRequested();
             var webhookTask = attempt.WebhookTask;
             
+            // Close at recovery time; the actual send outcome and completion time are unknown.
             attempt.FinishedAt = now;
             attempt.IsSuccess = false;
             attempt.StatusCode = null;
@@ -72,6 +74,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
 
         await unitOfWork.SaveChangesAsync(ct);
     }
+
     public async Task<WebhookTaskResponse> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         var webhookTask = await taskRepository.GetByIdAsync(id, ct);
@@ -81,6 +84,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         }
         return mapper.Map<WebhookTaskResponse>(webhookTask);
     }
+
     private WebhookTaskResponse GetIdempotentResponse(WebhookTask existingTask, WebhookTask requestedTask)
     {
         if (existingTask.EventType != requestedTask.EventType ||
@@ -99,6 +103,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         return mapper.Map<WebhookTaskResponse>(existingTask);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<WebhookTaskResponse>> GetReadyToProcessAsync(int batchSize, CancellationToken ct = default)
     {
         DateTime now = ToDatabasePrecision(DateTime.UtcNow);
@@ -106,6 +111,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         return mapper.Map<IReadOnlyList<WebhookTaskResponse>>(webhookTasks);
     }
      
+    /// <inheritdoc/>
     public async Task<WebhookTaskResponse> AddAsync(WebhookTaskAddRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -113,6 +119,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         await validator.ValidateAndThrowAsync(request, ct);
 
         var webhookTask = mapper.Map<WebhookTask>(request);
+        // Normalize before comparing requests that reuse an idempotency key.
         var contentType = MediaTypeHeaderValue.Parse(request.ContentType);
         contentType.MediaType = contentType.MediaType!.ToLowerInvariant();
         contentType.CharSet = "utf-8";
@@ -158,7 +165,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
     }
 
 
-    // Receives a batch and sequentially triggers the processing of each task.
+    /// <inheritdoc/>
     public async Task<int> ProcessTasksAsync(int batchSize, Guid workerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -188,6 +195,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         ct.ThrowIfCancellationRequested();
 
         WebhookDeliveryAttempt attempt;
+        // Claim and attempt creation must commit together so failed preparation releases ownership.
         await using (var transaction = await unitOfWork.BeginTransactionAsync(ct))
         {
             var claimTime = ToDatabasePrecision(DateTime.UtcNow);
@@ -197,6 +205,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
                 return false;
             }
             
+            // ExecuteUpdate bypasses tracking; refresh state changed since candidate selection.
             await taskRepository.ReloadAsync(webhookTask, ct);
 
             var now = ToDatabasePrecision(DateTime.UtcNow);
@@ -217,6 +226,8 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             await transaction.CommitAsync(ct);
         }
 
+        // Do not hold database locks while waiting for the receiver or response storage.
+        // Cancellation after this commit leaves the prepared attempt for startup recovery.
         var result = await SendWebhookAsync(webhookTask, attempt.Id, ct);
         ApplyDeliveryResult(webhookTask, attempt, result);
 
@@ -287,6 +298,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         return value[..length];
     }
     
+    /// <inheritdoc/>
     public async Task<WebhookDeliveryResultResponse> SendWebhookAsync(WebhookTask webhookTask, Guid attemptId, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(webhookTask);
@@ -332,7 +344,6 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
                 ElapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds 
             };
         }
-        // Caller cancellation must propagate to the worker.
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             stopwatch.Stop();
@@ -360,9 +371,13 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
     
 
     
-    // PostgreSQL timestamps have microsecond precision.
+    /// <summary>
+    /// Truncates sub-microsecond ticks so idempotency comparisons match PostgreSQL values.
+    /// </summary>
     private static DateTime ToDatabasePrecision(DateTime value)
     {
-        return value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMicrosecond));
+        var excessTicks = value.Ticks % TimeSpan.TicksPerMicrosecond;
+
+        return value.AddTicks(-excessTicks);
     }
 }

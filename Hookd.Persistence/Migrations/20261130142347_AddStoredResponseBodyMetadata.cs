@@ -8,6 +8,7 @@ namespace Hookd.Persistence.Migrations
     {
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // Keep the old text columns for existing delivery history.
             migrationBuilder.AddColumn<long>(
                 name: "LastResponseBodySizeBytes",
                 table: "WebhookTasks",

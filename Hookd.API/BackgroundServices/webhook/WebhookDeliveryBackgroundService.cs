@@ -55,6 +55,7 @@ public class WebhookDeliveryBackgroundService(
         }
         catch
         {
+            // WhenAll does not cancel sibling loops when one fails.
             workersCts.Cancel();
             throw;
         }
@@ -64,6 +65,7 @@ public class WebhookDeliveryBackgroundService(
     {
         ct.ThrowIfCancellationRequested();
         
+        // The hosted service is a singleton; each batch needs its own scoped DbContext.
         await using var scope = scopeFactory.CreateAsyncScope();
 
         var service = scope.ServiceProvider.GetRequiredService<IWebhookTaskService>();

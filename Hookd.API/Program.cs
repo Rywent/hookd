@@ -28,6 +28,8 @@ builder.Services.AddOptions<WebhookDeliveryOptions>()
     .ValidateOnStart();
 
 builder.Services.AddValidatorsFromAssemblyContaining<WebhookTaskAddRequestValidator>();
+// Redirects can change the destination and forward caller-supplied headers.
+// Receiver cookies must not leak into unrelated deliveries.
 builder.Services.AddHttpClient(Options.DefaultName)
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
@@ -35,7 +37,6 @@ builder.Services.AddHttpClient(Options.DefaultName)
         UseCookies = false
     });
 
-// db context
 var connectionString = configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
 {
@@ -48,12 +49,10 @@ builder.Services.AddDbContext<HookdDbContext>(
         options.UseNpgsql(connectionString);
     });
 
-// repositories 
 builder.Services.AddScoped<IWebhookTaskRepository, WebhookTaskRepository>();
 builder.Services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
 
 
-// infrastructure
 builder.Services.AddOptions<ResponseBodyStorageOptions>()
     .Bind(builder.Configuration.GetSection(
         ResponseBodyStorageOptions.SectionName))
@@ -64,27 +63,23 @@ builder.Services.AddOptions<ResponseBodyStorageOptions>()
 
 
 
-// auto mapper
 builder.Services.AddAutoMapper(cfg =>
 {
     cfg.AddProfile<WebhookTaskProfile>();
 });
 
 
-// services
 builder.Services.AddScoped<IWebhookTaskService, WebhookTaskService>();
+// A second context would not contain the changes tracked by the repositories.
 builder.Services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<HookdDbContext>());
 builder.Services.AddScoped<IWebhookResponseBodyStorage, FileWebhookResponseBodyStorage>();
 
-// background services
 builder.Services.AddHostedService<WebhookDeliveryBackgroundService>();
 
-// controllers
 builder.Services.AddControllers();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();

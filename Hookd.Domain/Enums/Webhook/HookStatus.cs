@@ -2,18 +2,22 @@ namespace Hookd.Domain.Enums.Webhook;
 
 public enum HookStatus
 {
-    // Waiting for the first attempt, including tasks scheduled for later.
     Pending,
 
-    // A worker is processing the task.
+    /// <summary>
+    /// Excluded from normal selection; abandoned attempts require recovery.
+    /// </summary>
     InProgress,
 
-    // Waiting for NextAttemptAt after an unsuccessful attempt.
+    /// <summary>
+    /// Eligible only when NextAttemptAt is due and attempts remain.
+    /// </summary>
     Retrying,
 
-    // Delivery completed successfully.
     Succeeded,
 
-    // Delivery stopped after a permanent error or after all attempts were used.
+    /// <summary>
+    /// Terminal after a permanent HTTP error or exhausted attempts.
+    /// </summary>
     Failed
 }
