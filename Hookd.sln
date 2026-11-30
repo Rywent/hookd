@@ -8,6 +8,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hookd.Persistence", "Hookd.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hookd.Application", "Hookd.Application\Hookd.Application.csproj", "{4025F4F7-877B-44F2-92B6-D1334408576C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hookd.Infrastructure", "Hookd.Infrastructure\Hookd.Infrastructure.csproj", "{B4328FB5-2AD6-4E40-896D-0A37E0547DD5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -30,5 +32,9 @@ Global
 		{4025F4F7-877B-44F2-92B6-D1334408576C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4025F4F7-877B-44F2-92B6-D1334408576C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{4025F4F7-877B-44F2-92B6-D1334408576C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4328FB5-2AD6-4E40-896D-0A37E0547DD5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4328FB5-2AD6-4E40-896D-0A37E0547DD5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4328FB5-2AD6-4E40-896D-0A37E0547DD5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4328FB5-2AD6-4E40-896D-0A37E0547DD5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

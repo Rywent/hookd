@@ -17,7 +17,7 @@ using Hookd.Domain.Models.Webhook;
 namespace Hookd.Application.Services.Webhook;
 
 public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
-    IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory)
+    IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage)
     : IWebhookTaskService
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
@@ -44,13 +44,15 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             attempt.IsSuccess = false;
             attempt.StatusCode = null;
             attempt.DurationMs = null;
-            attempt.ResponseBody = null;
+            attempt.ResponseBodyStorageKey = null;
+            attempt.ResponseBodySizeBytes = null;
             attempt.ErrorMessage = errorMessage;
 
             webhookTask.UpdatedAt = now;
             webhookTask.WorkerId = null;
             webhookTask.LastStatusCode = null;
-            webhookTask.LastResponseBody = null;
+            webhookTask.LastResponseBodyStorageKey = null;
+            webhookTask.LastResponseBodySizeBytes = null;
             webhookTask.LastError = errorMessage;
             webhookTask.SuccessAt = null;
             webhookTask.FailureAt = null;
@@ -215,7 +217,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             await transaction.CommitAsync(ct);
         }
 
-        var result = await SendWebhookAsync(webhookTask, ct);
+        var result = await SendWebhookAsync(webhookTask, attempt.Id, ct);
         ApplyDeliveryResult(webhookTask, attempt, result);
 
         await unitOfWork.SaveChangesAsync(ct);
@@ -237,13 +239,15 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         attempt.StatusCode = (int?)result.StatusCode;
         attempt.IsSuccess = result.IsSuccess;
         attempt.ErrorMessage = TruncateForStorage(errorMessage, 2000);
-        attempt.ResponseBody = TruncateForStorage(result.ResponseBody, 4000);
+        attempt.ResponseBodyStorageKey = result.StoredBody?.StorageKey;
+        attempt.ResponseBodySizeBytes = result.StoredBody?.SizeBytes;
 
         webhookTask.UpdatedAt = now;
         webhookTask.WorkerId = null;
         webhookTask.LastStatusCode = attempt.StatusCode;
         webhookTask.LastError = attempt.ErrorMessage;
-        webhookTask.LastResponseBody = attempt.ResponseBody;
+        webhookTask.LastResponseBodyStorageKey = attempt.ResponseBodyStorageKey;
+        webhookTask.LastResponseBodySizeBytes = attempt.ResponseBodySizeBytes;
         webhookTask.NextAttemptAt = null;
         webhookTask.SuccessAt = null;
         webhookTask.FailureAt = null;
@@ -283,7 +287,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         return value[..length];
     }
     
-    public async Task<WebhookDeliveryResultResponse> SendWebhookAsync(WebhookTask webhookTask, CancellationToken ct = default)
+    public async Task<WebhookDeliveryResultResponse> SendWebhookAsync(WebhookTask webhookTask, Guid attemptId, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(webhookTask);
         ct.ThrowIfCancellationRequested();
@@ -300,6 +304,7 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
             Encoding.UTF8,
             MediaTypeHeaderValue.Parse(webhookTask.ContentType)
         );
+        
 
         foreach (var (key, value) in WebhookHeadersMapping.FromJson(webhookTask.Headers))
         {
@@ -310,14 +315,19 @@ public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookD
         
         try
         {
-            using var response = await httpClient.SendAsync(request, ct);
+            using var response = await httpClient.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, ct);
 
+            await using var body = await response.Content.ReadAsStreamAsync(ct);
+            
+            var stored = await responseBodyStorage.SaveAsync(attemptId, body, ct);
+            
             stopwatch.Stop();
             
             return new WebhookDeliveryResultResponse
             {
                 StatusCode = response.StatusCode,
-                ResponseBody = await response.Content.ReadAsStringAsync(ct),
+                StoredBody = stored,
                 ErrorKind = WebhookDeliveryErrorKind.None,
                 ElapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds 
             };

@@ -6,7 +6,8 @@ namespace Hookd.Application.DTOs.Responses.Webhook;
 public class WebhookDeliveryResultResponse
 {
     public HttpStatusCode? StatusCode { get; init; }
-    public string? ResponseBody { get; init; }
+    
+    public StoredBodyResponse? StoredBody { get; init; }
     public string? ErrorMessage { get; init; }
     public WebhookDeliveryErrorKind ErrorKind { get; init; }
     

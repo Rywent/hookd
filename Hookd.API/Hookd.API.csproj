@@ -17,6 +17,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Hookd.Application\Hookd.Application.csproj" />
+        <ProjectReference Include="..\Hookd.Infrastructure\Hookd.Infrastructure.csproj" />
         <ProjectReference Include="..\Hookd.Persistence\Hookd.Persistence.csproj" />
     </ItemGroup>
 

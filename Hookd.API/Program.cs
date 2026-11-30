@@ -8,6 +8,8 @@ using Hookd.Application.Mapping.Webhook;
 using Hookd.Application.Services.Webhook;
 using Hookd.Application.Validators.Webhook;
 using Hookd.Domain.Interfaces.Webhook;
+using Hookd.Infrastructure.Option;
+using Hookd.Infrastructure.Storage;
 using Hookd.Persistence;
 using Hookd.Persistence.Repositories.Webhook;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +52,18 @@ builder.Services.AddDbContext<HookdDbContext>(
 builder.Services.AddScoped<IWebhookTaskRepository, WebhookTaskRepository>();
 builder.Services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
 
+
+// infrastructure
+builder.Services.AddOptions<ResponseBodyStorageOptions>()
+    .Bind(builder.Configuration.GetSection(
+        ResponseBodyStorageOptions.SectionName))
+    .Validate(settings => !string.IsNullOrWhiteSpace(settings.RootPath),
+        "ResponseBodyStorage:RootPath must be specified.")
+    .ValidateOnStart();
+
+
+
+
 // auto mapper
 builder.Services.AddAutoMapper(cfg =>
 {
@@ -59,8 +73,8 @@ builder.Services.AddAutoMapper(cfg =>
 
 // services
 builder.Services.AddScoped<IWebhookTaskService, WebhookTaskService>();
-builder.Services.AddScoped<IUnitOfWork>(provider => 
-    provider.GetRequiredService<HookdDbContext>());
+builder.Services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<HookdDbContext>());
+builder.Services.AddScoped<IWebhookResponseBodyStorage, FileWebhookResponseBodyStorage>();
 
 // background services
 builder.Services.AddHostedService<WebhookDeliveryBackgroundService>();

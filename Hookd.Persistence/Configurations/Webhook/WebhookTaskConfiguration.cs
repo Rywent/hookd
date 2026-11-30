@@ -45,8 +45,10 @@ public class WebhookTaskConfiguration : IEntityTypeConfiguration<WebhookTask>
         builder.Property(x => x.LastError)
             .HasMaxLength(2000);
 
-        builder.Property(x => x.LastResponseBody)
-            .HasMaxLength(4000);
+        builder.Property(x => x.LastResponseBodyStorageKey)
+            .HasMaxLength(256);
+
+        builder.Property(x => x.LastResponseBodySizeBytes);
         
         builder.Property(x => x.Status)
             .IsRequired()

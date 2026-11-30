@@ -29,7 +29,8 @@ public class WebhookTask
     
     public int? LastStatusCode { get; set; }
     public string? LastError { get; set; } = string.Empty;
-    public string? LastResponseBody { get; set; } = string.Empty;
+    public string? LastResponseBodyStorageKey { get; set; }
+    public long? LastResponseBodySizeBytes { get; set; }
     
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

@@ -28,8 +28,10 @@ public class WebhookDeliveryAttemptConfiguration : IEntityTypeConfiguration<Webh
         builder.Property(x => x.ErrorMessage)
             .HasMaxLength(2000);
 
-        builder.Property(x => x.ResponseBody)
-            .HasMaxLength(4000);
+        builder.Property(x => x.ResponseBodyStorageKey)
+            .HasMaxLength(256);
+
+        builder.Property(x => x.ResponseBodySizeBytes);
 
         builder.Property(x => x.StartedAt)
             .IsRequired();

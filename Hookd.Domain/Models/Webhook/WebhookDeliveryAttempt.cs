@@ -16,7 +16,8 @@ public class WebhookDeliveryAttempt
     public bool IsSuccess { get; set; }
 
     public string? ErrorMessage { get; set; }
-    public string? ResponseBody { get; set; }
+    public string? ResponseBodyStorageKey { get; set; }
+    public long? ResponseBodySizeBytes { get; set; }
 
     public DateTime StartedAt { get; set; }
 
