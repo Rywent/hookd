@@ -13,6 +13,6 @@ public class WebhookDeliveryOptions
     /// Per-process concurrency; each loop sends one request at a time.
     /// </summary>
     public int WorkerCount { get; set; } = 1;
-
+    
     public TimeSpan IdleDelay { get; set; } = TimeSpan.FromSeconds(5);
 }

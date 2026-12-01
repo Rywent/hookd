@@ -2,11 +2,14 @@
 using Hookd.Application.DTOs.Responses.Webhook;
 using Hookd.Application.Interfaces.Webhook;
 using Hookd.Infrastructure.Option;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Hookd.Infrastructure.Storage;
 
-public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions> options) : IWebhookResponseBodyStorage
+public partial class FileWebhookResponseBodyStorage(
+    IOptions<ResponseBodyStorageOptions> options,
+    ILogger<FileWebhookResponseBodyStorage> logger) : IWebhookResponseBodyStorage
 {
     /// <inheritdoc/>
     public async Task<StoredBodyResponse> SaveAsync(Guid attemptId, Stream body, CancellationToken ct = default)
@@ -48,14 +51,25 @@ public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions>
             // Close before renaming; open handles can block the move on Windows.
             File.Move(tempPath, path);
 
+            LogResponseBodySaved(logger, attemptId, storageKey, sizeBytes);
+
             return new StoredBodyResponse
             {
                 StorageKey = storageKey,
                 SizeBytes = sizeBytes
             };
         }
-        catch
+        catch (Exception exception)
         {
+            if (exception is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                LogResponseBodySaveCancelled(logger, attemptId);
+            }
+            else
+            {
+                LogResponseBodySaveFailed(logger, attemptId, exception);
+            }
+
             try
             {
                 File.Delete(tempPath);
@@ -63,7 +77,7 @@ public class FileWebhookResponseBodyStorage(IOptions<ResponseBodyStorageOptions>
             catch (Exception ex) when (
                 ex is IOException or UnauthorizedAccessException)
             {
-                // log 
+                LogResponseBodyCleanupFailed(logger, attemptId, storageKey, ex);
             }
 
             throw;

@@ -16,7 +16,7 @@ using Hookd.Domain.Models.Webhook;
 
 namespace Hookd.Application.Services.Webhook;
 
-public class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
+public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
     IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage)
     : IWebhookTaskService
 {

@@ -4,9 +4,10 @@ using Microsoft.Extensions.Options;
 
 namespace Hookd.API.BackgroundServices.webhook;
 
-public class WebhookDeliveryBackgroundService(
+public partial class WebhookDeliveryBackgroundService(
     IServiceScopeFactory scopeFactory,
-    IOptions<WebhookDeliveryOptions> options) : BackgroundService
+    IOptions<WebhookDeliveryOptions> options,
+    ILogger<WebhookDeliveryBackgroundService> logger) : BackgroundService
 {
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -16,17 +17,26 @@ public class WebhookDeliveryBackgroundService(
 
         List<Task> workers = new List<Task>();
         
-        await RecoverInterruptedTasksAsync(ct);
+        LogDeliveryServiceStarting(logger, settings.WorkerCount, settings.BatchSize, settings.IdleDelay);
 
-        using var workersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        
-        for (int i = 0; i < settings.WorkerCount; i++)
+        try
         {
-            Task execution = RunWorkerAsync(workersCts);
-            workers.Add(execution);
+            await RecoverInterruptedTasksAsync(ct);
+
+            using var workersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+            for (int i = 0; i < settings.WorkerCount; i++)
+            {
+                Task execution = RunWorkerAsync(workersCts);
+                workers.Add(execution);
+            }
+
+            await Task.WhenAll(workers);
         }
-        
-        await Task.WhenAll(workers);
+        finally
+        {
+            LogDeliveryServiceStopped(logger);
+        }
         
     }
 
@@ -39,6 +49,8 @@ public class WebhookDeliveryBackgroundService(
         var workerId = Guid.NewGuid();
         try
         {
+            LogWorkerStarted(logger, workerId);
+
             while (!ct.IsCancellationRequested)
             {
                 var processedCount = await RunBatchAsync(settings.BatchSize, workerId, ct);
@@ -53,11 +65,17 @@ public class WebhookDeliveryBackgroundService(
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            LogWorkerFailed(logger, workerId, exception);
+
             // WhenAll does not cancel sibling loops when one fails.
             workersCts.Cancel();
             throw;
+        }
+        finally
+        {
+            LogWorkerStopped(logger, workerId);
         }
     }
 
@@ -79,11 +97,23 @@ public class WebhookDeliveryBackgroundService(
     {
         ct.ThrowIfCancellationRequested();
         
-        await using var scope = scopeFactory.CreateAsyncScope();
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
 
-        var service = scope.ServiceProvider
-            .GetRequiredService<IWebhookTaskService>();
+            var service = scope.ServiceProvider
+                .GetRequiredService<IWebhookTaskService>();
 
-        await service.RecoverInterruptedTasksAsync(ct);
+            await service.RecoverInterruptedTasksAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            LogStartupRecoveryFailed(logger, exception);
+            throw;
+        }
     }
 }

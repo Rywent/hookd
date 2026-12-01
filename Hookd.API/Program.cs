@@ -14,81 +14,126 @@ using Hookd.Persistence;
 using Hookd.Persistence.Repositories.Webhook;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Serilog;
 
-var builder = WebApplication.CreateBuilder(args);
-var configuration = builder.Configuration;
+Log.Logger = new LoggerConfiguration()
+    .WriteTo.Console()
+    .CreateLogger();
 
-builder.Services.AddOpenApi();
+try
+{
+    Log.Information("Starting application...");
 
-builder.Services.AddOptions<WebhookDeliveryOptions>()
-    .Bind(builder.Configuration.GetSection(WebhookDeliveryOptions.SectionName))
-    .Validate(settings => settings.WorkerCount > 0, "WorkerCount must be greater than zero.")
-    .Validate(settings => settings.BatchSize > 0, "BatchSize must be greater than zero.")
-    .Validate(settings => settings.IdleDelay > TimeSpan.Zero, "IdleDelay must be greater than zero.")
-    .ValidateOnStart();
+    var builder = WebApplication.CreateBuilder(args);
+    var configuration = builder.Configuration;
 
-builder.Services.AddValidatorsFromAssemblyContaining<WebhookTaskAddRequestValidator>();
-// Redirects can change the destination and forward caller-supplied headers.
-// Receiver cookies must not leak into unrelated deliveries.
-builder.Services.AddHttpClient(Options.DefaultName)
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    // Logging
+    builder.Host.UseSerilog((context, services, loggerConfiguration) => loggerConfiguration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services));
+
+    // Framework services
+    builder.Services.AddControllers();
+    builder.Services.AddOpenApi();
+
+    // Options
+    builder.Services.AddOptions<WebhookDeliveryOptions>()
+        .Bind(configuration.GetSection(WebhookDeliveryOptions.SectionName))
+        .Validate(settings => settings.WorkerCount > 0, "WorkerCount must be greater than zero.")
+        .Validate(settings => settings.BatchSize > 0, "BatchSize must be greater than zero.")
+        .Validate(settings => settings.IdleDelay > TimeSpan.Zero, "IdleDelay must be greater than zero.")
+        .ValidateOnStart();
+
+    builder.Services.AddOptions<ResponseBodyStorageOptions>()
+        .Bind(configuration.GetSection(ResponseBodyStorageOptions.SectionName))
+        .Validate(settings => !string.IsNullOrWhiteSpace(settings.RootPath),
+            "ResponseBodyStorage:RootPath must be specified.")
+        .ValidateOnStart();
+
+    // HTTP client
+    // Redirects can change the destination and forward caller-supplied headers.
+    // Receiver cookies must not leak into unrelated deliveries.
+    builder.Services.AddHttpClient(Options.DefaultName)
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        });
+
+    // Health checks
+    builder.Services.AddHealthChecks();
+
+    // Mapping
+    builder.Services.AddAutoMapper(cfg =>
     {
-        AllowAutoRedirect = false,
-        UseCookies = false
+        cfg.AddProfile<WebhookTaskProfile>();
     });
 
-var connectionString = configuration.GetConnectionString("DefaultConnection");
-if (string.IsNullOrWhiteSpace(connectionString))
-{
-    throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
-}
+    // Validation
+    builder.Services.AddValidatorsFromAssemblyContaining<WebhookTaskAddRequestValidator>();
 
-builder.Services.AddDbContext<HookdDbContext>(
-    options =>
+    // Database
+    var connectionString = configuration.GetConnectionString("DefaultConnection");
+
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException(
+            "Connection string 'DefaultConnection' is not configured.");
+    }
+
+    builder.Services.AddDbContext<HookdDbContext>(options =>
     {
         options.UseNpgsql(connectionString);
     });
 
-builder.Services.AddScoped<IWebhookTaskRepository, WebhookTaskRepository>();
-builder.Services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
+    // Repositories
+    builder.Services.AddScoped<IWebhookTaskRepository, WebhookTaskRepository>();
+    builder.Services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
 
+    // Application services
+    builder.Services.AddScoped<IWebhookTaskService, WebhookTaskService>();
 
-builder.Services.AddOptions<ResponseBodyStorageOptions>()
-    .Bind(builder.Configuration.GetSection(
-        ResponseBodyStorageOptions.SectionName))
-    .Validate(settings => !string.IsNullOrWhiteSpace(settings.RootPath),
-        "ResponseBodyStorage:RootPath must be specified.")
-    .ValidateOnStart();
+    // A second context would not contain the changes tracked by the repositories.
+    builder.Services.AddScoped<IUnitOfWork>(provider =>
+        provider.GetRequiredService<HookdDbContext>());
 
+    // Infrastructure services
+    builder.Services.AddScoped<IWebhookResponseBodyStorage, FileWebhookResponseBodyStorage>();
 
+    // Background services
+    builder.Services.AddHostedService<WebhookDeliveryBackgroundService>();
 
+    var app = builder.Build();
 
-builder.Services.AddAutoMapper(cfg =>
-{
-    cfg.AddProfile<WebhookTaskProfile>();
-});
+    // API documentation
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi();
+    }
 
+    // Middleware
+    app.UseGlobalExceptionHandler();
+    app.UseHttpsRedirection();
 
-builder.Services.AddScoped<IWebhookTaskService, WebhookTaskService>();
-// A second context would not contain the changes tracked by the repositories.
-builder.Services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<HookdDbContext>());
-builder.Services.AddScoped<IWebhookResponseBodyStorage, FileWebhookResponseBodyStorage>();
+    // Endpoints
+    app.MapHealthChecks("/health");
+    app.MapControllers();
+    
+    // migrations
+    using (var scope = app.Services.CreateScope())
+    {
+        var dbContext = scope.ServiceProvider.GetRequiredService<HookdDbContext>();
+        dbContext.Database.Migrate();
+    }
 
-builder.Services.AddHostedService<WebhookDeliveryBackgroundService>();
-
-builder.Services.AddControllers();
-
-var app = builder.Build();
-
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
+    app.Run();
 }
-
-app.UseGlobalExceptionHandler();
-
-app.UseHttpsRedirection();
-
-app.MapControllers();
-
-app.Run();
+catch (Exception ex)
+{
+    Log.Fatal(ex, "Application terminated unexpectedly");
+    throw;
+}
+finally
+{
+    await Log.CloseAndFlushAsync();
+}

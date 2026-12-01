@@ -5,10 +5,13 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Hookd.API.Extensions;
 
-public static class ApiExtensions
+public static partial class ApiExtensions
 {
     public static void UseGlobalExceptionHandler(this IApplicationBuilder app)
     {
+        var logger = app.ApplicationServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(ApiExtensions).FullName!);
+
         app.Use(async (context, next) =>
         {
             try
@@ -29,6 +32,12 @@ public static class ApiExtensions
                     ValidationException => StatusCodes.Status400BadRequest,
                     _ => StatusCodes.Status500InternalServerError
                 };
+
+                if (statusCode == StatusCodes.Status500InternalServerError)
+                {
+                    LogUnhandledRequestException(logger, context.Request.Method,
+                        context.TraceIdentifier, exception);
+                }
 
                 ProblemDetails problemDetails;
                 if (exception is ValidationException validationException)
