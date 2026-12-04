@@ -9,6 +9,8 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
 {
     public async Task<WebhookTask?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         return await dbContext.WebhookTasks
             .FindAsync([id], ct);
     }
@@ -16,11 +18,15 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
     /// <inheritdoc/>
     public async Task ReloadAsync(WebhookTask task, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         await dbContext.Entry(task).ReloadAsync(ct);
     }
 
     public async Task<WebhookTask?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         return await dbContext.WebhookTasks
             .SingleOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
     }
@@ -29,6 +35,8 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
     public async Task<IReadOnlyList<WebhookTask>> GetReadyToProcessAsync(int batchSize, DateTime utcNow,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
         return await dbContext.WebhookTasks
@@ -49,6 +57,8 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
     /// <inheritdoc/>
     public async Task<int> TryClaimAsync(Guid taskId, Guid workerId, DateTime utcNow, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         return await dbContext.WebhookTasks
             .Where(x => x.Id == taskId)
             .Where(x => x.WorkerId == null)
@@ -67,12 +77,16 @@ public class WebhookTaskRepository(HookdDbContext dbContext) : IWebhookTaskRepos
 
     public async Task<WebhookTask> AddAsync(WebhookTask task, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var createdTask = await dbContext.WebhookTasks.AddAsync(task, ct);
         return createdTask.Entity;
     }
 
     public async Task<int> DeleteAsync(Guid id, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var task = await dbContext.WebhookTasks.FindAsync([id], ct);
         if (task is null)
         {

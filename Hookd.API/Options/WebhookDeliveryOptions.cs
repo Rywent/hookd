@@ -15,4 +15,9 @@ public class WebhookDeliveryOptions
     public int WorkerCount { get; set; } = 1;
     
     public TimeSpan IdleDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Shared by normal retries and startup recovery; existing retry timestamps are unchanged.
+    /// </summary>
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(30);
 }

@@ -10,6 +10,8 @@ public class WebhookDeliveryAttemptRepository(HookdDbContext dbContext) : IWebho
     /// <inheritdoc/>
     public async Task<List<WebhookDeliveryAttempt>> GetUnfinishedForInProgressTasksAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         return await dbContext.WebhookDeliveryAttempts
             .Where(w => w.FinishedAt == null && w.WebhookTask.Status == HookStatus.InProgress)
             .Include(w => w.WebhookTask)
@@ -18,24 +20,88 @@ public class WebhookDeliveryAttemptRepository(HookdDbContext dbContext) : IWebho
 
     public async Task<WebhookDeliveryAttempt?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         return await dbContext.WebhookDeliveryAttempts
             .FindAsync([id], ct);
     }
 
-    /// <inheritdoc/>
-    public async Task<IReadOnlyList<WebhookDeliveryAttempt>> GetByWebhookTaskIdAsync(Guid webhookTaskId,
-        CancellationToken ct = default)
+    public async Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetAttemptsByTaskIdAndDateAsync(Guid webhookTaskId, DateOnly date, int skip, int take, CancellationToken ct = default)
     {
-        return await dbContext.WebhookDeliveryAttempts
+        ct.ThrowIfCancellationRequested();
+
+        var startOfDay = date.ToDateTime(
+            TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var startOfNextDay = startOfDay.AddDays(1);
+
+        var query = dbContext.WebhookDeliveryAttempts
             .AsNoTracking()
-            .Where(x => x.WebhookTaskId == webhookTaskId)
+            .Where(w => w.WebhookTaskId == webhookTaskId &&
+                        w.StartedAt >= startOfDay &&
+                        w.StartedAt < startOfNextDay);
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query
+            .OrderBy(w => w.AttemptNumber)
+            .ThenBy(w => w.Id)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(ct);
+
+        return (items, totalCount);
+    }
+
+    public async Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetAttemptsByDateAsync(DateOnly date, int skip, int take, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var startOfDay = date.ToDateTime(
+            TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var startOfNextDay = startOfDay.AddDays(1);
+
+        var query = dbContext.WebhookDeliveryAttempts
+            .AsNoTracking()
+            .Where(w => w.StartedAt >= startOfDay &&
+                        w.StartedAt < startOfNextDay);
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(w => w.StartedAt)
+            .ThenByDescending(w => w.Id)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(ct);
+
+        return (items, totalCount);
+    }
+
+    /// <inheritdoc/>
+    public async Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetByWebhookTaskIdAsync(Guid webhookTaskId,
+        int skip, int take, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var query = dbContext.WebhookDeliveryAttempts
+            .AsNoTracking()
+            .Where(x => x.WebhookTaskId == webhookTaskId);
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query
             .OrderBy(x => x.AttemptNumber)
             .ThenBy(x => x.Id)
+            .Skip(skip)
+            .Take(take)
             .ToListAsync(ct);
+
+        return (items, totalCount);
     }
 
     public async Task<WebhookDeliveryAttempt> AddAsync(WebhookDeliveryAttempt attempt, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         await dbContext.WebhookDeliveryAttempts.AddAsync(attempt, ct);
         return attempt;
     }
@@ -43,6 +109,8 @@ public class WebhookDeliveryAttemptRepository(HookdDbContext dbContext) : IWebho
     /// <inheritdoc/>
     public async Task<int> UpdateAsync(WebhookDeliveryAttempt attempt, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var existingAttempt = await dbContext.WebhookDeliveryAttempts.FindAsync([attempt.Id], ct);
         if (existingAttempt is null)
         {
@@ -55,6 +123,8 @@ public class WebhookDeliveryAttemptRepository(HookdDbContext dbContext) : IWebho
 
     public async Task<int> DeleteAsync(Guid id, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var attempt = await dbContext.WebhookDeliveryAttempts.FindAsync([id], ct);
         if (attempt is null)
         {

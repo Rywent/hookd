@@ -3,7 +3,10 @@ using System.Net.Http.Headers;
 using System.Text;
 using AutoMapper;
 using FluentValidation;
+using FluentValidation.Results;
+using Hookd.Application.DTOs.Requests;
 using Hookd.Application.DTOs.Requests.Webhook;
+using Hookd.Application.DTOs.Responses;
 using Hookd.Application.DTOs.Responses.Webhook;
 using Hookd.Application.Enums.Webhook;
 using Hookd.Application.Exceptions;
@@ -17,15 +20,17 @@ using Hookd.Domain.Models.Webhook;
 namespace Hookd.Application.Services.Webhook;
 
 public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
-    IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage)
+    IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage,
+    IValidator<PaginationRequest> paginationValidator)
     : IWebhookTaskService
 {
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
-
     /// <inheritdoc/>
-    public async Task RecoverInterruptedTasksAsync(CancellationToken ct = default)
+    public async Task RecoverInterruptedTasksAsync(TimeSpan retryDelay, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+
+        if (retryDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(retryDelay), "Retry delay must be greater than zero.");
 
         var attempts = await deliveryAttemptRepository.GetUnfinishedForInProgressTasksAsync(ct);
         if (attempts.Count == 0)
@@ -68,7 +73,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
             else
             {
                 webhookTask.Status = HookStatus.Retrying;
-                webhookTask.NextAttemptAt = now.Add(RetryDelay);
+                webhookTask.NextAttemptAt = now.Add(retryDelay);
             }
         }
 
@@ -77,12 +82,84 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
 
     public async Task<WebhookTaskResponse> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var webhookTask = await taskRepository.GetByIdAsync(id, ct);
         if (webhookTask == null)
         {
             throw new NotFoundException(nameof(WebhookTask), id);
         }
         return mapper.Map<WebhookTaskResponse>(webhookTask);
+    }
+
+    public async Task<PagedResponse<WebhookTaskDeliveryResponse>> GetAttemptsByDateAsync(DateOnly date, PaginationRequest pagination, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(pagination);
+        await paginationValidator.ValidateAndThrowAsync(pagination, ct);
+
+        if (date == DateOnly.MaxValue)
+            throw new ValidationException([new ValidationFailure(nameof(date), "Date must be earlier than 9999-12-31.")]);
+
+        var skip = (pagination.Page - 1) * pagination.PageSize;
+        var (attempts, totalCount) = await deliveryAttemptRepository.GetAttemptsByDateAsync(date, skip, pagination.PageSize, ct);
+        return new PagedResponse<WebhookTaskDeliveryResponse>
+        {
+            Items = mapper.Map<IReadOnlyList<WebhookTaskDeliveryResponse>>(attempts),
+            Page = pagination.Page,
+            PageSize = pagination.PageSize,
+            TotalCount = totalCount
+        };
+    }
+
+    public async Task<PagedResponse<WebhookTaskDeliveryResponse>> GetAttemptsByTaskIdAndDateAsync(Guid webhookTaskId, DateOnly date,
+        PaginationRequest pagination, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(pagination);
+        await paginationValidator.ValidateAndThrowAsync(pagination, ct);
+
+        if (date == DateOnly.MaxValue)
+            throw new ValidationException([new ValidationFailure(nameof(date), "Date must be earlier than 9999-12-31.")]);
+
+        var webhookTask = await taskRepository.GetByIdAsync(webhookTaskId, ct);
+        if (webhookTask == null)
+        {
+            throw new NotFoundException(nameof(WebhookTask), webhookTaskId);
+        }
+
+        var skip = (pagination.Page - 1) * pagination.PageSize;
+        var (attempts, totalCount) = await deliveryAttemptRepository.GetAttemptsByTaskIdAndDateAsync(webhookTaskId, date, skip, pagination.PageSize, ct);
+        return new PagedResponse<WebhookTaskDeliveryResponse>
+        {
+            Items = mapper.Map<IReadOnlyList<WebhookTaskDeliveryResponse>>(attempts),
+            Page = pagination.Page,
+            PageSize = pagination.PageSize,
+            TotalCount = totalCount
+        };
+    }
+
+    public async Task<PagedResponse<WebhookTaskDeliveryResponse>> GetAttemptsByTaskIdAsync(Guid webhookId, PaginationRequest pagination, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(pagination);
+        await paginationValidator.ValidateAndThrowAsync(pagination, ct);
+
+        var webhookTask = await taskRepository.GetByIdAsync(webhookId, ct);
+        if (webhookTask == null)
+        {
+            throw new NotFoundException(nameof(WebhookTask), webhookId);
+        }
+
+        var skip = (pagination.Page - 1) * pagination.PageSize;
+        var (attempts, totalCount) = await deliveryAttemptRepository.GetByWebhookTaskIdAsync(webhookId, skip, pagination.PageSize, ct);
+        return new PagedResponse<WebhookTaskDeliveryResponse>
+        {
+            Items = mapper.Map<IReadOnlyList<WebhookTaskDeliveryResponse>>(attempts),
+            Page = pagination.Page,
+            PageSize = pagination.PageSize,
+            TotalCount = totalCount
+        };
     }
 
     private WebhookTaskResponse GetIdempotentResponse(WebhookTask existingTask, WebhookTask requestedTask)
@@ -106,9 +183,32 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
     /// <inheritdoc/>
     public async Task<IReadOnlyList<WebhookTaskResponse>> GetReadyToProcessAsync(int batchSize, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         DateTime now = ToDatabasePrecision(DateTime.UtcNow);
         var webhookTasks = await taskRepository.GetReadyToProcessAsync(batchSize, now, ct);
         return mapper.Map<IReadOnlyList<WebhookTaskResponse>>(webhookTasks);
+    }
+
+
+    public async Task<Stream> GetResponseBodyAsync(Guid attemptId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var webhookAttempt = await deliveryAttemptRepository.GetByIdAsync(attemptId, ct);
+        if(webhookAttempt == null)
+            throw new NotFoundException(nameof(WebhookDeliveryAttempt), attemptId);
+        
+        var storageKey = webhookAttempt.ResponseBodyStorageKey;
+        
+        if (storageKey is null)
+            throw new NotFoundException($"Response body for attempt '{attemptId}' is not available.");
+        
+        var stream = await responseBodyStorage.OpenReadAsync(storageKey, ct);
+        
+        if(stream == null)
+            throw new NotFoundException($"Cannot read file {storageKey}.");
+        
+        return stream;
     }
      
     /// <inheritdoc/>
@@ -166,9 +266,13 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
 
 
     /// <inheritdoc/>
-    public async Task<int> ProcessTasksAsync(int batchSize, Guid workerId, CancellationToken ct = default)
+    public async Task<int> ProcessTasksAsync(int batchSize, Guid workerId, TimeSpan retryDelay, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+
+        if (retryDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(retryDelay), "Retry delay must be greater than zero.");
+
         DateTime now = ToDatabasePrecision(DateTime.UtcNow);
         
         int processedCount = 0;
@@ -182,7 +286,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
 
         foreach (var webhookTask in webhookTasks)
         {
-            if (await ProcessTaskAsync(webhookTask, workerId, ct))
+            if (await ProcessTaskAsync(webhookTask, workerId, retryDelay, ct))
             {
                 processedCount++;
             }
@@ -190,7 +294,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         return processedCount;
     }
 
-    private async Task<bool> ProcessTaskAsync(WebhookTask webhookTask, Guid workerId, CancellationToken ct)
+    private async Task<bool> ProcessTaskAsync(WebhookTask webhookTask, Guid workerId, TimeSpan retryDelay, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -229,14 +333,14 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         // Do not hold database locks while waiting for the receiver or response storage.
         // Cancellation after this commit leaves the prepared attempt for startup recovery.
         var result = await SendWebhookAsync(webhookTask, attempt.Id, ct);
-        ApplyDeliveryResult(webhookTask, attempt, result);
+        ApplyDeliveryResult(webhookTask, attempt, result, retryDelay);
 
         await unitOfWork.SaveChangesAsync(ct);
         return true;
     }
 
     private static void ApplyDeliveryResult(WebhookTask webhookTask, WebhookDeliveryAttempt attempt,
-        WebhookDeliveryResultResponse result)
+        WebhookDeliveryResultResponse result, TimeSpan retryDelay)
     {
         var now = ToDatabasePrecision(DateTime.UtcNow);
         var errorMessage = result.ErrorMessage;
@@ -277,7 +381,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         if (canRetry && webhookTask.AttemptCount < webhookTask.MaxAttempts)
         {
             webhookTask.Status = HookStatus.Retrying;
-            webhookTask.NextAttemptAt = now.Add(RetryDelay);
+            webhookTask.NextAttemptAt = now.Add(retryDelay);
             return;
         }
 

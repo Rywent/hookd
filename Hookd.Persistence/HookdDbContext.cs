@@ -17,6 +17,8 @@ public class HookdDbContext(DbContextOptions<HookdDbContext> options) : DbContex
     /// <inheritdoc/>
     public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var transaction = await Database.BeginTransactionAsync(ct);
         return new UnitOfWorkTransaction(transaction);
     }
@@ -26,6 +28,8 @@ public class HookdDbContext(DbContextOptions<HookdDbContext> options) : DbContex
     /// </summary>
     public override async Task<int> SaveChangesAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         try
         {
             return await base.SaveChangesAsync(ct);

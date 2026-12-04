@@ -42,6 +42,7 @@ try
         .Validate(settings => settings.WorkerCount > 0, "WorkerCount must be greater than zero.")
         .Validate(settings => settings.BatchSize > 0, "BatchSize must be greater than zero.")
         .Validate(settings => settings.IdleDelay > TimeSpan.Zero, "IdleDelay must be greater than zero.")
+        .Validate(settings => settings.RetryDelay > TimeSpan.Zero, "RetryDelay must be greater than zero.")
         .ValidateOnStart();
 
     builder.Services.AddOptions<ResponseBodyStorageOptions>()

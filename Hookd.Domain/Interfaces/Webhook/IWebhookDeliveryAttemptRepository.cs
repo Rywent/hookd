@@ -6,6 +6,7 @@ namespace Hookd.Domain.Interfaces.Webhook;
 /// Changes are staged for the shared unit of work.
 /// Update and delete counts indicate matched entities, not committed database writes.
 /// </summary>
+/// <remarks>Page counts and items are separate reads and may differ under concurrent writes.</remarks>
 public interface IWebhookDeliveryAttemptRepository
 {
     /// <summary>
@@ -15,10 +16,14 @@ public interface IWebhookDeliveryAttemptRepository
 
     Task<WebhookDeliveryAttempt?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
+    Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetAttemptsByTaskIdAndDateAsync(Guid webhookTaskId, DateOnly date, int skip, int take, CancellationToken ct = default);
+    Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetAttemptsByDateAsync(DateOnly date, int skip, int take, CancellationToken ct = default);
+
+
     /// <summary>
     /// Untracked history ordered by attempt number, then ID.
     /// </summary>
-    Task<IReadOnlyList<WebhookDeliveryAttempt>> GetByWebhookTaskIdAsync(Guid webhookTaskId, CancellationToken ct = default);
+    Task<(IReadOnlyList<WebhookDeliveryAttempt> Items, int TotalCount)> GetByWebhookTaskIdAsync(Guid webhookTaskId, int skip, int take, CancellationToken ct = default);
 
     Task<WebhookDeliveryAttempt> AddAsync(WebhookDeliveryAttempt attempt, CancellationToken ct = default);
 

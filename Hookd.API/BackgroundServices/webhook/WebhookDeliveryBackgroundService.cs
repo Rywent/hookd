@@ -17,11 +17,11 @@ public partial class WebhookDeliveryBackgroundService(
 
         List<Task> workers = new List<Task>();
         
-        LogDeliveryServiceStarting(logger, settings.WorkerCount, settings.BatchSize, settings.IdleDelay);
+        LogDeliveryServiceStarting(logger, settings.WorkerCount, settings.BatchSize, settings.IdleDelay, settings.RetryDelay);
 
         try
         {
-            await RecoverInterruptedTasksAsync(ct);
+            await RecoverInterruptedTasksAsync(settings.RetryDelay, ct);
 
             using var workersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
@@ -53,7 +53,7 @@ public partial class WebhookDeliveryBackgroundService(
 
             while (!ct.IsCancellationRequested)
             {
-                var processedCount = await RunBatchAsync(settings.BatchSize, workerId, ct);
+                var processedCount = await RunBatchAsync(settings.BatchSize, workerId, settings.RetryDelay, ct);
 
                 if (processedCount == 0)
                 {
@@ -79,7 +79,7 @@ public partial class WebhookDeliveryBackgroundService(
         }
     }
 
-    private async Task<int> RunBatchAsync(int batchSize, Guid workerId, CancellationToken ct)
+    private async Task<int> RunBatchAsync(int batchSize, Guid workerId, TimeSpan retryDelay, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         
@@ -88,12 +88,12 @@ public partial class WebhookDeliveryBackgroundService(
 
         var service = scope.ServiceProvider.GetRequiredService<IWebhookTaskService>();
 
-        var processedCount = await service.ProcessTasksAsync(batchSize, workerId, ct);
+        var processedCount = await service.ProcessTasksAsync(batchSize, workerId, retryDelay, ct);
         
         return processedCount;
     }
     
-    private async Task RecoverInterruptedTasksAsync(CancellationToken ct)
+    private async Task RecoverInterruptedTasksAsync(TimeSpan retryDelay, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         
@@ -104,7 +104,7 @@ public partial class WebhookDeliveryBackgroundService(
             var service = scope.ServiceProvider
                 .GetRequiredService<IWebhookTaskService>();
 
-            await service.RecoverInterruptedTasksAsync(ct);
+            await service.RecoverInterruptedTasksAsync(retryDelay, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

@@ -7,9 +7,9 @@ public partial class WebhookDeliveryBackgroundService
     [LoggerMessage(
         EventId = 2001,
         Level = LogLevel.Information,
-        Message = "Starting webhook delivery service. Workers {WorkerCount}, batch size {BatchSize}, idle delay {IdleDelay}")]
+        Message = "Starting webhook delivery service. Workers {WorkerCount}, batch size {BatchSize}, idle delay {IdleDelay}, retry delay {RetryDelay}")]
     private static partial void LogDeliveryServiceStarting(
-        ILogger logger, int workerCount, int batchSize, TimeSpan idleDelay);
+        ILogger logger, int workerCount, int batchSize, TimeSpan idleDelay, TimeSpan retryDelay);
 
     [LoggerMessage(
         EventId = 2002,

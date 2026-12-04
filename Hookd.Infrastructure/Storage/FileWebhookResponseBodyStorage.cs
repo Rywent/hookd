@@ -14,6 +14,8 @@ public partial class FileWebhookResponseBodyStorage(
     /// <inheritdoc/>
     public async Task<StoredBodyResponse> SaveAsync(Guid attemptId, Stream body, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var settings = options.Value;
 
         if (string.IsNullOrWhiteSpace(settings.RootPath))

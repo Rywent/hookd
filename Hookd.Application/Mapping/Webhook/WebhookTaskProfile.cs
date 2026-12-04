@@ -28,5 +28,8 @@ public class WebhookTaskProfile : Profile
 
         CreateMap<WebhookTask, WebhookTaskResponse>()
             .ForMember(x => x.Headers, options => options.MapFrom(x => WebhookHeadersMapping.FromJson(x.Headers)));
+
+        CreateMap<WebhookDeliveryAttempt, WebhookTaskDeliveryResponse>()
+            .ForMember(x => x.AttemptId, options => options.MapFrom(x => x.Id));
     }
 }
