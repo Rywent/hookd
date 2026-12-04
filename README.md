@@ -29,6 +29,8 @@ Your backend submits delivery tasks through **Hookd's HTTP API**.
 ---
 config:
   theme: base
+  htmlLabels: false
+  fontFamily: "Arial, sans-serif"
   themeVariables:
     darkMode: true
     background: "#0b1426"
@@ -36,37 +38,49 @@ config:
     primaryTextColor: "#e6f0ff"
     primaryBorderColor: "#386c9f"
     secondaryColor: "#163d63"
-    secondaryTextColor: "#e6f0ff"
     tertiaryColor: "#0e223b"
-    tertiaryTextColor: "#e6f0ff"
     lineColor: "#6f9dcd"
     textColor: "#e6f0ff"
-    edgeLabelBackground: "#112d4e"
-    fontFamily: "Arial, sans-serif"
-    fontSize: "14px"
+    edgeLabelBackground: "#0b1426"
+    clusterBkg: "#0e223b"
+    clusterBorder: "#386c9f"
+    fontSize: "16px"
   flowchart:
-    htmlLabels: false
     curve: linear
-    nodeSpacing: 36
-    rankSpacing: 44
-    padding: 18
+    nodeSpacing: 28
+    rankSpacing: 36
+    padding: 14
 ---
 flowchart LR
-    Backend(Your backend) --> API(Hookd API)
-    API --> Validate(Validate request)
-    Validate --> Database[(Save Pending task in PostgreSQL)]
+    Request["POST task"] --> Validate{"Valid?"}
+    Validate -->|No| Invalid["400 Bad Request"]
+    Validate -->|Yes| Key{"`Idempotency
+key exists?`"}
+    Key -->|No key or new key| Save[("`Save Pending
+PostgreSQL`")]
+    Key -->|Yes| Match{"Same request?"}
+    Match -->|No| Conflict["409 Conflict"]
+    Match -->|Yes| Existing["Existing task"]
+    Save --> Created["`201 Created
+Task ID`"]
+    Existing --> Created
 
     classDef default fill:#112d4e,stroke:#386c9f,stroke-width:1.5px,color:#e6f0ff;
-    classDef storage fill:#163d63,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
-    class Database storage;
+    classDef decision fill:#163d63,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
+    classDef result fill:#183957,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
+    classDef wait fill:#0e223b,stroke:#386c9f,stroke-width:1.5px,stroke-dasharray:4 3,color:#c5d8ed;
+    class Validate,Key,Match decision;
+    class Created,Invalid,Conflict result;
 ```
 
-**Delivery**
+**Task preparation**
 
 ```mermaid
 ---
 config:
   theme: base
+  htmlLabels: false
+  fontFamily: "Arial, sans-serif"
   themeVariables:
     darkMode: true
     background: "#0b1426"
@@ -74,37 +88,93 @@ config:
     primaryTextColor: "#e6f0ff"
     primaryBorderColor: "#386c9f"
     secondaryColor: "#163d63"
-    secondaryTextColor: "#e6f0ff"
     tertiaryColor: "#0e223b"
-    tertiaryTextColor: "#e6f0ff"
     lineColor: "#6f9dcd"
     textColor: "#e6f0ff"
-    edgeLabelBackground: "#112d4e"
-    fontFamily: "Arial, sans-serif"
-    fontSize: "14px"
+    edgeLabelBackground: "#0b1426"
+    clusterBkg: "#0e223b"
+    clusterBorder: "#386c9f"
+    fontSize: "16px"
   flowchart:
-    htmlLabels: false
     curve: linear
-    nodeSpacing: 36
-    rankSpacing: 44
-    padding: 18
+    nodeSpacing: 28
+    rankSpacing: 36
+    padding: 14
 ---
-flowchart TD
-    Fetch(Load ready Pending or Retrying tasks) --> Attempt(Save InProgress and create attempt)
-    Attempt --> Send(Send webhook)
-    Send --> Success{HTTP 2xx?}
+flowchart LR
+    Fetch[("`Read due tasks
+Pending / Retrying`")] --> Empty{"Batch empty?"}
+    Empty -->|Yes| Idle["Wait IdleDelay"]
+    Idle -.-> Fetch
+    Empty -->|No| Claim
 
-    Success -->|Yes| Succeeded(Save Succeeded and attempt result)
-    Success -->|No| CanRetry{Can retry?}
-    CanRetry -->|Yes| Retry(Save Retrying, NextAttemptAt and attempt result)
-    CanRetry -->|No| Failed(Save Failed and attempt result)
-    Retry -->|When due| Fetch
+    subgraph Transaction["Database transaction"]
+        Claim{"Claim task?"} -->|Won| Prepare["`InProgress
+AttemptCount + 1
+Create attempt`"]
+        Prepare --> Commit["Save + commit"]
+    end
+
+    Claim -->|Lost| Skip["Next candidate"]
 
     classDef default fill:#112d4e,stroke:#386c9f,stroke-width:1.5px,color:#e6f0ff;
     classDef decision fill:#163d63,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
-    classDef result fill:#183957,stroke:#527da5,stroke-width:1.5px,color:#e6f0ff;
-    class Success,CanRetry decision;
-    class Succeeded,Retry,Failed result;
+    classDef result fill:#183957,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
+    classDef wait fill:#0e223b,stroke:#386c9f,stroke-width:1.5px,stroke-dasharray:4 3,color:#c5d8ed;
+    class Empty,Claim decision;
+    class Idle,Skip wait;
+    class Commit result;
+```
+
+**Delivery result**
+
+```mermaid
+---
+config:
+  theme: base
+  htmlLabels: false
+  fontFamily: "Arial, sans-serif"
+  themeVariables:
+    darkMode: true
+    background: "#0b1426"
+    primaryColor: "#112d4e"
+    primaryTextColor: "#e6f0ff"
+    primaryBorderColor: "#386c9f"
+    secondaryColor: "#163d63"
+    tertiaryColor: "#0e223b"
+    lineColor: "#6f9dcd"
+    textColor: "#e6f0ff"
+    edgeLabelBackground: "#0b1426"
+    clusterBkg: "#0e223b"
+    clusterBorder: "#386c9f"
+    fontSize: "16px"
+  flowchart:
+    curve: linear
+    nodeSpacing: 28
+    rankSpacing: 36
+    padding: 14
+---
+flowchart LR
+    Send["Send HTTP request"] -->|Response| Body[("`Save raw body
+File storage`")]
+    Send -->|Network error / timeout| Outcome{"Outcome"}
+    Body --> Outcome
+    Outcome -->|HTTP 2xx| Success["Succeeded"]
+    Outcome -->|Retry allowed| Retry["`Retrying
+Set NextAttemptAt`"]
+    Outcome -->|No retry| Failed["Failed"]
+    Success --> Save[("`Finish attempt
+Save task
+Release WorkerId`")]
+    Retry --> Save
+    Failed --> Save
+
+    classDef default fill:#112d4e,stroke:#386c9f,stroke-width:1.5px,color:#e6f0ff;
+    classDef decision fill:#163d63,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
+    classDef result fill:#183957,stroke:#649bce,stroke-width:1.5px,color:#e6f0ff;
+    classDef wait fill:#0e223b,stroke:#386c9f,stroke-width:1.5px,stroke-dasharray:4 3,color:#c5d8ed;
+    class Outcome decision;
+    class Success,Retry,Failed result;
 ```
 
 The worker processes ready tasks in batches. When no tasks are ready, it waits for the configured idle delay before checking again.
