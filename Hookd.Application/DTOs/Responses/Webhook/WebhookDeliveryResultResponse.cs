@@ -14,6 +14,8 @@ public class WebhookDeliveryResultResponse
 
     public string? ErrorMessage { get; init; }
 
+    public string? ResponseBodyError { get; init; }
+
     public WebhookDeliveryErrorKind ErrorKind { get; init; }
     
     /// <summary>

@@ -23,6 +23,11 @@ public class WebhookTaskAddRequest
 
     public string? IdempotencyKey { get; set; }
 
+    /// <summary>
+    /// Null selects the configured default at creation. Uses whole milliseconds.
+    /// </summary>
+    public TimeSpan? DeliveryTimeout { get; set; }
+
     public string HttpMethod { get; set; } = "POST";
 
     /// <summary>

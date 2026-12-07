@@ -52,4 +52,11 @@ public partial class FileWebhookResponseBodyStorage
         Message = "Could not open response body for attempt {AttemptId}. Storage key {StorageKey}")]
     private static partial void LogResponseBodyOpenFailed(
         ILogger logger, Guid attemptId, string storageKey, Exception exception);
+
+    [LoggerMessage(
+        EventId = 3008,
+        Level = LogLevel.Warning,
+        Message = "Response body for attempt {AttemptId} exceeded the limit of {LimitBytes} bytes")]
+    private static partial void LogResponseBodyLimitExceeded(
+        ILogger logger, Guid attemptId, long limitBytes);
 }

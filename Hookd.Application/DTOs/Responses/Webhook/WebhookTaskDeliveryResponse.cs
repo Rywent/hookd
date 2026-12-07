@@ -13,6 +13,7 @@ public class WebhookTaskDeliveryResponse
     public bool IsSuccess { get; set; }
 
     public string? ErrorMessage { get; set; }
+    public string? ResponseBodyError { get; init; }
     
     public string? ResponseBodyStorageKey { get; set; }
     public long? ResponseBodySizeBytes { get; set; }

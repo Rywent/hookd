@@ -1,10 +1,15 @@
 using Hookd.Application.DTOs.Requests.Webhook;
+using Hookd.Application.Options;
 using Hookd.Application.Validators.Webhook;
+using Microsoft.Extensions.Options;
 
 namespace Hookd.Tests.Unit.Validators.Webhook;
 
 public class WebhookTaskAddRequestValidatorTests
 {
+    private static WebhookTaskAddRequestValidator CreateValidator(WebhookTaskTimeOutOptions? settings = null)
+        => new(Options.Create(settings ?? new WebhookTaskTimeOutOptions()));
+
     private static WebhookTaskAddRequest CreateValidRequest()
     {
         return new WebhookTaskAddRequest
@@ -53,7 +58,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(EventTypeLengthData))]
     public void Validate_ShouldAcceptOnlyValidEventTypes(string? eventType, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.EventType = eventType!;
@@ -102,7 +107,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(TargetUrlLengthData))]
     public void Validate_ShouldAcceptOnlyValidTargetUrl(string? targetUrl, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
         
         var request = CreateValidRequest();
         request.TargetUrl = targetUrl!;
@@ -132,7 +137,7 @@ public class WebhookTaskAddRequestValidatorTests
     [InlineData("plain text", true)]
     public void Validate_ShouldRequireNonEmptyPayload(string? payload, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.Payload = payload!;
@@ -197,7 +202,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(ContentTypeLengthData))]
     public void Validate_ShouldAcceptOnlyValidContentTypes(string? contentType, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.ContentType = contentType!;
@@ -217,7 +222,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(NormalizedContentTypeLengthData))]
     public void Validate_ShouldLimitContentTypeLengthAfterAddingUtf8(string contentType, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.ContentType = contentType;
@@ -240,7 +245,7 @@ public class WebhookTaskAddRequestValidatorTests
     [Fact]
     public void Validate_ShouldAcceptEmptyHeaders()
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.Headers = new Dictionary<string, string>();
@@ -266,7 +271,7 @@ public class WebhookTaskAddRequestValidatorTests
     [InlineData("X-Test", "value\r\nX-Other: injected", false)]
     public void Validate_ShouldAcceptOnlyValidHeaders(string headerName, string? headerValue, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.Headers = new Dictionary<string, string>
@@ -303,7 +308,7 @@ public class WebhookTaskAddRequestValidatorTests
     [InlineData("tRaNsFeR-eNcOdInG", "chunked")]
     public void Validate_ShouldRejectManagedHeaders(string headerName, string headerValue)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.Headers = new Dictionary<string, string>
@@ -321,7 +326,7 @@ public class WebhookTaskAddRequestValidatorTests
     [Fact]
     public void Validate_ShouldRejectHeaderNamesDifferingOnlyByCase()
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.Headers = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -365,7 +370,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(HttpMethodLengthData))]
     public void Validate_ShouldAcceptOnlyValidHttpMethods(string? httpMethod, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.HttpMethod = httpMethod!;
@@ -394,7 +399,7 @@ public class WebhookTaskAddRequestValidatorTests
     [InlineData(int.MaxValue, true)]
     public void Validate_ShouldAcceptOnlyNonNegativeMaxAttempts(int maxAttempts, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.MaxAttempts = maxAttempts;
@@ -431,7 +436,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(IdempotencyKeyLengthData))]
     public void Validate_ShouldAcceptOnlyValidOptionalIdempotencyKeys(string? idempotencyKey, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.IdempotencyKey = idempotencyKey;
@@ -445,6 +450,70 @@ public class WebhookTaskAddRequestValidatorTests
             var error = Assert.Single(result.Errors);
             Assert.Equal(nameof(WebhookTaskAddRequest.IdempotencyKey), error.PropertyName);
         }
+    }
+
+    #endregion
+
+    #region DeliveryTimeout tests
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(-1, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(5000, true)]
+    [InlineData(30000, true)]
+    [InlineData(300000, true)]
+    [InlineData(300001, false)]
+    public void Validate_ShouldAcceptOnlyTimeoutsWithinConfiguredRange(int? milliseconds, bool expectedIsValid)
+    {
+        var validator = CreateValidator();
+        var request = CreateValidRequest();
+        request.DeliveryTimeout = milliseconds.HasValue ? TimeSpan.FromMilliseconds(milliseconds.Value) : null;
+
+        var result = validator.Validate(request);
+
+        Assert.Equal(expectedIsValid, result.IsValid);
+        if (!expectedIsValid)
+        {
+            Assert.Equal(nameof(WebhookTaskAddRequest.DeliveryTimeout), Assert.Single(result.Errors).PropertyName);
+        }
+    }
+
+    [Theory]
+    [InlineData(4999, true)]
+    [InlineData(5000, true)]
+    [InlineData(5001, false)]
+    public void Validate_ShouldUseConfiguredMaximumTimeout(int milliseconds, bool expectedIsValid)
+    {
+        var validator = CreateValidator(new WebhookTaskTimeOutOptions
+        {
+            Timeout = TimeSpan.FromSeconds(2), MaxTimeout = TimeSpan.FromSeconds(5)
+        });
+        var request = CreateValidRequest();
+        request.DeliveryTimeout = TimeSpan.FromMilliseconds(milliseconds);
+
+        var result = validator.Validate(request);
+
+        Assert.Equal(expectedIsValid, result.IsValid);
+        if (!expectedIsValid)
+        {
+            Assert.Equal(nameof(WebhookTaskAddRequest.DeliveryTimeout), Assert.Single(result.Errors).PropertyName);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(10001)]
+    public void Validate_ShouldRejectFractionalMilliseconds(long ticks)
+    {
+        var validator = CreateValidator();
+        var request = CreateValidRequest();
+        request.DeliveryTimeout = TimeSpan.FromTicks(ticks);
+
+        var result = validator.Validate(request);
+
+        Assert.Equal(nameof(WebhookTaskAddRequest.DeliveryTimeout), Assert.Single(result.Errors).PropertyName);
     }
 
     #endregion
@@ -464,7 +533,7 @@ public class WebhookTaskAddRequestValidatorTests
     [MemberData(nameof(ScheduleTimeData))]
     public void Validate_ShouldAcceptOnlyOptionalUtcScheduleTimes(DateTime? scheduleTime, bool expectedIsValid)
     {
-        var validator = new WebhookTaskAddRequestValidator();
+        var validator = CreateValidator();
 
         var request = CreateValidRequest();
         request.ScheduleTime = scheduleTime;

@@ -29,6 +29,11 @@ public class WebhookDeliveryAttempt
 
     public string? ErrorMessage { get; set; }
 
+    /// <summary>
+    /// A response capture failure does not change the recorded HTTP delivery outcome.
+    /// </summary>
+    public string? ResponseBodyError { get; set; }
+
     /// <inheritdoc cref="WebhookTask.LastResponseBodyStorageKey"/>
     public string? ResponseBodyStorageKey { get; set; }
 

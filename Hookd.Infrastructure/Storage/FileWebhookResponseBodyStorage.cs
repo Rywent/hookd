@@ -1,5 +1,6 @@
 
 using Hookd.Application.DTOs.Responses.Webhook;
+using Hookd.Application.Exceptions;
 using Hookd.Application.Interfaces.Webhook;
 using Hookd.Infrastructure.Option;
 using Microsoft.Extensions.Logging;
@@ -21,6 +22,10 @@ public partial class FileWebhookResponseBodyStorage(
         if (string.IsNullOrWhiteSpace(settings.RootPath))
             throw new InvalidOperationException(
                 "ResponseBodyStorage:RootPath must be specified.");
+
+        if (settings.MaxResponseBodyBytes <= 0)
+            throw new InvalidOperationException(
+                "ResponseBodyStorage:MaxResponseBodyBytes must be greater than zero.");
 
         var storageKey = $"{attemptId}.body";
         var path = Path.Combine(
@@ -45,9 +50,33 @@ public partial class FileWebhookResponseBodyStorage(
                              bufferSize: 8192,
                              useAsync: true))
             {
-                await body.CopyToAsync(fileStream, ct);
+                var buffer = new byte[8192];
+                long copiedBytes = 0;
 
-                sizeBytes = fileStream.Length;
+                while (true)
+                {
+                    var remaining = settings.MaxResponseBodyBytes - copiedBytes;
+
+                    var bytesToRead = remaining >= buffer.Length
+                        ? buffer.Length
+                        : (int)remaining + 1;
+
+                    var bytesRead = await body.ReadAsync(buffer.AsMemory(0, bytesToRead), ct);
+                    if (bytesRead == 0)
+                    {
+                        break;
+                    }
+
+                    if (bytesRead > remaining)
+                    {
+                        throw new ResponseBodyTooLargeException(settings.MaxResponseBodyBytes);
+                    }
+
+                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
+                    copiedBytes += bytesRead;
+                }
+
+                sizeBytes = copiedBytes;
             }
 
             // Close before renaming; open handles can block the move on Windows.
@@ -63,7 +92,11 @@ public partial class FileWebhookResponseBodyStorage(
         }
         catch (Exception exception)
         {
-            if (exception is OperationCanceledException && ct.IsCancellationRequested)
+            if (exception is ResponseBodyTooLargeException)
+            {
+                LogResponseBodyLimitExceeded(logger, attemptId, settings.MaxResponseBodyBytes);
+            }
+            else if (exception is OperationCanceledException && ct.IsCancellationRequested)
             {
                 LogResponseBodySaveCancelled(logger, attemptId);
             }

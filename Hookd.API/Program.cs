@@ -6,6 +6,7 @@ using Hookd.API.Options;
 using Hookd.Application.Interfaces;
 using Hookd.Application.Interfaces.Webhook;
 using Hookd.Application.Mapping.Webhook;
+using Hookd.Application.Options;
 using Hookd.Application.Services.Webhook;
 using Hookd.Application.Validators.Webhook;
 using Hookd.Domain.Interfaces.Webhook;
@@ -51,6 +52,18 @@ try
         .Bind(configuration.GetSection(ResponseBodyStorageOptions.SectionName))
         .Validate(settings => !string.IsNullOrWhiteSpace(settings.RootPath),
             "ResponseBodyStorage:RootPath must be specified.")
+        .Validate(settings => settings.MaxResponseBodyBytes > 0,
+            "ResponseBodyStorage:MaxResponseBodyBytes must be greater than zero.")
+        .ValidateOnStart();
+
+    builder.Services.AddOptions<WebhookTaskTimeOutOptions>()
+        .Bind(configuration.GetSection(WebhookTaskTimeOutOptions.SectionName))
+        .Validate(settings => settings.Timeout > TimeSpan.Zero, "Timeout must be greater than zero.")
+        .Validate(settings => settings.MaxTimeout > TimeSpan.Zero, "MaxTimeout must be greater than zero.")
+        .Validate(settings => settings.Timeout <= settings.MaxTimeout, "Timeout must not exceed MaxTimeout.")
+        .Validate(settings => settings.Timeout.Ticks % TimeSpan.TicksPerMillisecond == 0 &&
+                              settings.MaxTimeout.Ticks % TimeSpan.TicksPerMillisecond == 0,
+            "Timeout values must use whole milliseconds.")
         .ValidateOnStart();
 
     builder.Services.AddOptions<ApiKeyOptions>()
@@ -70,6 +83,8 @@ try
     // Redirects can change the destination and forward caller-supplied headers.
     // Receiver cookies must not leak into unrelated deliveries.
     builder.Services.AddHttpClient(Options.DefaultName)
+        .ConfigureHttpClient(client =>
+            client.Timeout = Timeout.InfiniteTimeSpan)
         .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -121,8 +136,10 @@ try
 
     var app = builder.Build();
 
-    // Validate the API key before applying database migrations.
+    // Validate configuration before applying database migrations.
     _ = app.Services.GetRequiredService<IOptions<ApiKeyOptions>>().Value;
+    _ = app.Services.GetRequiredService<IOptions<WebhookTaskTimeOutOptions>>().Value;
+    _ = app.Services.GetRequiredService<IOptions<ResponseBodyStorageOptions>>().Value;
 
     // API documentation
     if (app.Environment.IsDevelopment())

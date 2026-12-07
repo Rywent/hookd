@@ -45,6 +45,10 @@ namespace Hookd.Persistence.Migrations
                     b.Property<bool>("IsSuccess")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("ResponseBodyError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<long?>("ResponseBodySizeBytes")
                         .HasColumnType("bigint");
 
@@ -89,6 +93,9 @@ namespace Hookd.Persistence.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<TimeSpan>("DeliveryTimeout")
+                        .HasColumnType("interval");
 
                     b.Property<string>("EventType")
                         .IsRequired()

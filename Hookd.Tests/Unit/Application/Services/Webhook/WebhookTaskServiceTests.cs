@@ -12,10 +12,12 @@ using Hookd.Application.Enums.Webhook;
 using Hookd.Application.Exceptions;
 using Hookd.Application.Interfaces;
 using Hookd.Application.Interfaces.Webhook;
+using Hookd.Application.Options;
 using Hookd.Application.Services.Webhook;
 using Hookd.Domain.Enums.Webhook;
 using Hookd.Domain.Interfaces.Webhook;
 using Hookd.Domain.Models.Webhook;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace Hookd.Tests.Unit.Application.Services.Webhook;
@@ -37,6 +39,8 @@ public class WebhookTaskServiceTests
     private readonly Mock<IWebhookResponseBodyStorage> _responseBodyStorage = new();
 
     private readonly Mock<IValidator<PaginationRequest>> _paginationValidator = new();
+
+    private readonly WebhookTaskTimeOutOptions _settings = new();
 
     private readonly WebhookTaskService _service;
 
@@ -86,7 +90,8 @@ public class WebhookTaskServiceTests
             _validator.Object,
             _httpClientFactory.Object,
             _responseBodyStorage.Object,
-            _paginationValidator.Object
+            _paginationValidator.Object,
+            Options.Create(_settings)
         );
     }
     
@@ -380,6 +385,7 @@ public class WebhookTaskServiceTests
         Assert.Equal(HookStatus.Pending, task.Status);
         Assert.Equal(0, task.AttemptCount);
         Assert.Equal(3, task.MaxAttempts);
+        Assert.Equal(_settings.Timeout, task.DeliveryTimeout);
         Assert.Equal("application/json; charset=utf-8", task.ContentType);
         Assert.Equal(request.ScheduleTime.Value.AddTicks(-7), task.ScheduleTime);
         Assert.InRange(task.CreatedAt, before, DateTime.UtcNow);
@@ -405,6 +411,78 @@ public class WebhookTaskServiceTests
         Assert.Empty(_mapper.Invocations);
         Assert.Empty(_taskRepository.Invocations);
         _unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1000)]
+    [InlineData(90000)]
+    [InlineData(300000)]
+    public async Task AddAsync_ShouldPersistRequestedOrConfiguredTimeout(int? timeoutMilliseconds)
+    {
+        _settings.Timeout = TimeSpan.FromSeconds(7);
+        var request = CreateRequest();
+        request.IdempotencyKey = null;
+        request.DeliveryTimeout = timeoutMilliseconds.HasValue
+            ? TimeSpan.FromMilliseconds(timeoutMilliseconds.Value) : null;
+        var task = SetupRequestMapping(request);
+
+        await _service.AddAsync(request);
+
+        Assert.Equal(request.DeliveryTimeout ?? TimeSpan.FromSeconds(7), task.DeliveryTimeout);
+        _taskRepository.Verify(x => x.AddAsync(task, CancellationToken.None), Times.Once());
+        _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Once());
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task AddAsync_ShouldRespectStoredTimeoutOnIdempotentRequests(
+        bool uniqueKeyRace, bool explicitTimeout, bool changedTimeout)
+    {
+        _settings.Timeout = TimeSpan.FromSeconds(7);
+        var request = CreateRequest();
+        var existing = CreateExistingTask(request);
+        existing.DeliveryTimeout = TimeSpan.FromSeconds(90);
+        request.DeliveryTimeout = explicitTimeout
+            ? TimeSpan.FromSeconds(changedTimeout ? 120 : 90) : null;
+        SetupRequestMapping(request);
+        var expected = new WebhookTaskResponse { Id = existing.Id, DeliveryTimeout = existing.DeliveryTimeout };
+        _mapper.Setup(x => x.Map<WebhookTaskResponse>(existing)).Returns(expected);
+
+        if (uniqueKeyRace)
+        {
+            _taskRepository.SetupSequence(x => x.GetByIdempotencyKeyAsync(request.IdempotencyKey!, CancellationToken.None))
+                .ReturnsAsync((WebhookTask?)null).ReturnsAsync(existing);
+            _unitOfWork.Setup(x => x.SaveChangesAsync(CancellationToken.None))
+                .ThrowsAsync(new DuplicateIdempotencyKeyException(request.IdempotencyKey!, new Exception("Unique constraint")));
+        }
+        else
+        {
+            _taskRepository.Setup(x => x.GetByIdempotencyKeyAsync(request.IdempotencyKey!, CancellationToken.None))
+                .ReturnsAsync(existing);
+        }
+
+        if (changedTimeout)
+        {
+            await Assert.ThrowsAsync<IdempotencyConflictException>(() => _service.AddAsync(request));
+        }
+        else
+        {
+            var result = await _service.AddAsync(request);
+
+            Assert.Same(expected, result);
+            Assert.Equal(TimeSpan.FromSeconds(90), result.DeliveryTimeout);
+        }
+
+        _taskRepository.Verify(x => x.AddAsync(It.IsAny<WebhookTask>(), It.IsAny<CancellationToken>()),
+            uniqueKeyRace ? Times.Once() : Times.Never());
+        _unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()),
+            uniqueKeyRace ? Times.Once() : Times.Never());
     }
 
     [Fact]
@@ -447,6 +525,7 @@ public class WebhookTaskServiceTests
     [InlineData(nameof(WebhookTaskAddRequest.HttpMethod))]
     [InlineData(nameof(WebhookTaskAddRequest.MaxAttempts))]
     [InlineData(nameof(WebhookTaskAddRequest.ScheduleTime))]
+    [InlineData(nameof(WebhookTaskAddRequest.DeliveryTimeout))]
     public async Task AddAsync_ShouldRejectReusedKeyWithDifferentParameters(string field)
     {
         var request = CreateRequest();
@@ -572,6 +651,7 @@ public class WebhookTaskServiceTests
         Assert.Equal(HttpStatusCode.Accepted, result.StatusCode);
         Assert.Equal(WebhookDeliveryErrorKind.None, result.ErrorKind);
         Assert.Null(result.ErrorMessage);
+        Assert.Null(result.ResponseBodyError);
         Assert.Same(stored, result.StoredBody);
         Assert.True(result.ElapsedMilliseconds >= 0);
         Assert.NotNull(savedStream);
@@ -624,17 +704,88 @@ public class WebhookTaskServiceTests
         Assert.False(result.IsSuccess);
     }
 
-    [Fact]
-    public async Task SendWebhookAsync_ShouldPropagateStorageFailureAfterReceivingResponse()
+    [Theory]
+    [InlineData("io")]
+    [InlineData("http")]
+    [InlineData("access")]
+    [InlineData("limit")]
+    public async Task SendWebhookAsync_ShouldPreserveHttpOutcomeWhenStorageFails(string failure)
     {
         SetupHttpResponse(200);
-        var expected = new IOException("Disk unavailable");
+        Exception expected = failure switch
+        {
+            "io" => new IOException("Disk unavailable"),
+            "http" => new HttpRequestException("Body connection lost", null, HttpStatusCode.BadGateway),
+            "access" => new UnauthorizedAccessException("Storage access denied"),
+            "limit" => new ResponseBodyTooLargeException(16),
+            _ => throw new ArgumentOutOfRangeException(nameof(failure))
+        };
         _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(expected);
 
-        var exception = await Assert.ThrowsAsync<IOException>(() => _service.SendWebhookAsync(CreateTask(), Guid.NewGuid()));
+        var result = await _service.SendWebhookAsync(CreateTask(), Guid.NewGuid());
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Equal(WebhookDeliveryErrorKind.None, result.ErrorKind);
+        Assert.Null(result.ErrorMessage);
+        Assert.Null(result.StoredBody);
+        Assert.Equal(expected.Message, result.ResponseBodyError);
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_ShouldPreserveHttpOutcomeWhenResponseStreamCannotBeOpened()
+    {
+        SetupHttp((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new FailingHttpContent(new IOException("Response stream unavailable"))
+        }));
+
+        var result = await _service.SendWebhookAsync(CreateTask(), Guid.NewGuid());
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Equal(WebhookDeliveryErrorKind.None, result.ErrorKind);
+        Assert.Null(result.ErrorMessage);
+        Assert.Null(result.StoredBody);
+        Assert.NotEmpty(result.ResponseBodyError!);
+        _responseBodyStorage.Verify(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_ShouldPropagateUnexpectedStorageFailure()
+    {
+        SetupHttpResponse(200);
+        var expected = new InvalidOperationException("Invalid storage configuration");
+        _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(expected);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.SendWebhookAsync(CreateTask(), Guid.NewGuid()));
 
         Assert.Same(expected, exception);
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_ShouldCancelWaitingForHeadersAtTaskDeadline()
+    {
+        var task = CreateTask();
+        task.DeliveryTimeout = TimeSpan.FromMilliseconds(200);
+        SetupHttp(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var result = await _service.SendWebhookAsync(task, Guid.NewGuid()).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(WebhookDeliveryErrorKind.Timeout, result.ErrorKind);
+        Assert.Null(result.StatusCode);
+        Assert.Null(result.StoredBody);
+        Assert.Null(result.ResponseBodyError);
+        Assert.NotEmpty(result.ErrorMessage!);
+        _responseBodyStorage.Verify(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Fact]
@@ -744,7 +895,8 @@ public class WebhookTaskServiceTests
             Assert.Equal($"Receiver returned HTTP {statusCode}.", attempt.ErrorMessage);
         AssertTaskTiming(task, expectedStatus, retryDelay);
         _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Exactly(2));
-        _responseBodyStorage.Verify(x => x.SaveAsync(attempt.Id, It.IsAny<Stream>(), CancellationToken.None), Times.Once());
+        _responseBodyStorage.Verify(x => x.SaveAsync(attempt.Id, It.IsAny<Stream>(),
+            It.Is<CancellationToken>(token => token.CanBeCanceled)), Times.Once());
     }
 
     [Theory]
@@ -856,21 +1008,134 @@ public class WebhookTaskServiceTests
         Assert.Single(_transactions).Verify(x => x.CommitAsync(CancellationToken.None), Times.Once());
     }
 
-    [Fact]
-    public async Task ProcessTasksAsync_ShouldLeavePreparedAttemptUnfinishedWhenStorageFails()
+    [Theory]
+    [InlineData(200, 3, HookStatus.Succeeded, false)]
+    [InlineData(400, 3, HookStatus.Failed, false)]
+    [InlineData(503, 3, HookStatus.Retrying, false)]
+    [InlineData(503, 1, HookStatus.Failed, false)]
+    [InlineData(200, 3, HookStatus.Succeeded, true)]
+    [InlineData(400, 3, HookStatus.Failed, true)]
+    [InlineData(503, 3, HookStatus.Retrying, true)]
+    public async Task ProcessTasksAsync_ShouldFinishAttemptUsingHttpStatusWhenStorageFails(
+        int statusCode, int maxAttempts, HookStatus expectedStatus, bool limitExceeded)
+    {
+        var task = CreateTask();
+        task.MaxAttempts = maxAttempts;
+        var workerId = Guid.NewGuid();
+        var delay = TimeSpan.FromSeconds(7);
+        SetupClaimedTask(task, workerId);
+        SetupHttpResponse(statusCode);
+        var error = limitExceeded
+            ? new ResponseBodyTooLargeException(16) : new IOException("Disk unavailable");
+        _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(error);
+
+        var count = await _service.ProcessTasksAsync(5, workerId, delay);
+
+        var attempt = Assert.Single(_createdAttempts);
+        Assert.Equal(1, count);
+        Assert.Equal(expectedStatus, task.Status);
+        Assert.Equal(statusCode, attempt.StatusCode);
+        Assert.Equal(statusCode, task.LastStatusCode);
+        Assert.Equal(statusCode == 200, attempt.IsSuccess);
+        Assert.NotNull(attempt.FinishedAt);
+        Assert.Equal(error.Message, attempt.ResponseBodyError);
+        Assert.Null(attempt.ResponseBodyStorageKey);
+        Assert.Null(attempt.ResponseBodySizeBytes);
+        Assert.Equal(statusCode == 200 ? null : $"Receiver returned HTTP {statusCode}.", attempt.ErrorMessage);
+        Assert.Equal(attempt.ErrorMessage, task.LastError);
+        Assert.Null(task.WorkerId);
+        AssertTaskTiming(task, expectedStatus, delay);
+        _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(200, HookStatus.Succeeded)]
+    [InlineData(503, HookStatus.Retrying)]
+    public async Task ProcessTasksAsync_ShouldPreserveHttpOutcomeWhenBodyCaptureExceedsDeadline(
+        int statusCode, HookStatus expectedStatus)
+    {
+        var task = CreateTask();
+        task.DeliveryTimeout = TimeSpan.FromMilliseconds(200);
+        var workerId = Guid.NewGuid();
+        var delay = TimeSpan.FromSeconds(7);
+        SetupClaimedTask(task, workerId);
+        SetupHttpResponse(statusCode);
+        var bodyStarted = false;
+        _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, Stream _, CancellationToken token) =>
+            {
+                bodyStarted = true;
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new StoredBodyResponse { StorageKey = "unused.body", SizeBytes = 0 };
+            });
+
+        var count = await _service.ProcessTasksAsync(5, workerId, delay).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var attempt = Assert.Single(_createdAttempts);
+        Assert.True(bodyStarted);
+        Assert.Equal(1, count);
+        Assert.Equal(expectedStatus, task.Status);
+        Assert.Equal(statusCode, attempt.StatusCode);
+        Assert.Equal(statusCode == 200, attempt.IsSuccess);
+        Assert.Equal("Response body capture exceeded the delivery timeout.", attempt.ResponseBodyError);
+        Assert.Null(attempt.ResponseBodyStorageKey);
+        Assert.Null(attempt.ResponseBodySizeBytes);
+        Assert.Null(task.WorkerId);
+        AssertTaskTiming(task, expectedStatus, delay);
+        _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessTasksAsync_ShouldPropagateCallerCancellationDuringBodyCapture(bool ioFailure)
+    {
+        var task = CreateTask();
+        var workerId = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        SetupClaimedTask(task, workerId);
+        SetupHttpResponse(200);
+        _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, Stream _, CancellationToken token) =>
+            {
+                cts.Cancel();
+                return ioFailure
+                    ? Task.FromException<StoredBodyResponse>(new IOException("Connection closed during shutdown"))
+                    : Task.FromCanceled<StoredBodyResponse>(token);
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _service.ProcessTasksAsync(5, workerId, TimeSpan.FromSeconds(7), cts.Token));
+
+        Assert.Equal(HookStatus.InProgress, task.Status);
+        Assert.Equal(workerId, task.WorkerId);
+        Assert.Null(Assert.Single(_createdAttempts).FinishedAt);
+        _unitOfWork.Verify(x => x.SaveChangesAsync(cts.Token), Times.Once());
+    }
+
+    [Theory]
+    [InlineData(1998, 2000)]
+    [InlineData(1999, 1999)]
+    public async Task ProcessTasksAsync_ShouldTruncateBodyErrorWithoutSplittingSurrogatePair(
+        int prefixLength, int expectedLength)
     {
         var task = CreateTask();
         var workerId = Guid.NewGuid();
         SetupClaimedTask(task, workerId);
         SetupHttpResponse(200);
+        var error = new string('a', prefixLength) + "😀suffix";
         _responseBodyStorage.Setup(x => x.SaveAsync(It.IsAny<Guid>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new IOException("Disk unavailable"));
+            .ThrowsAsync(new IOException(error));
 
-        await Assert.ThrowsAsync<IOException>(() => _service.ProcessTasksAsync(5, workerId, TimeSpan.FromSeconds(7)));
+        await _service.ProcessTasksAsync(5, workerId, TimeSpan.FromSeconds(7));
 
-        Assert.Equal(HookStatus.InProgress, task.Status);
-        Assert.Null(Assert.Single(_createdAttempts).FinishedAt);
-        _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Once());
+        var attempt = Assert.Single(_createdAttempts);
+        Assert.Equal(HookStatus.Succeeded, task.Status);
+        Assert.Equal(error[..expectedLength], attempt.ResponseBodyError);
+        Assert.False(char.IsHighSurrogate(attempt.ResponseBodyError![^1]));
+        Assert.Null(attempt.ErrorMessage);
+        Assert.Null(task.LastError);
     }
 
     [Fact]
@@ -952,7 +1217,7 @@ public class WebhookTaskServiceTests
         {
             WebhookTaskId = task.Id, WebhookTask = task, AttemptNumber = attemptCount,
             StartedAt = started, StatusCode = 200, DurationMs = 10, IsSuccess = true,
-            ResponseBodyStorageKey = "old.body", ResponseBodySizeBytes = 10
+            ResponseBodyStorageKey = "old.body", ResponseBodySizeBytes = 10, ResponseBodyError = "Old capture error"
         };
         var delay = TimeSpan.FromSeconds(7);
         _deliveryAttemptRepository.Setup(x => x.GetUnfinishedForInProgressTasksAsync(CancellationToken.None))
@@ -969,6 +1234,7 @@ public class WebhookTaskServiceTests
         Assert.Null(attempt.DurationMs);
         Assert.Null(attempt.ResponseBodyStorageKey);
         Assert.Null(attempt.ResponseBodySizeBytes);
+        Assert.Null(attempt.ResponseBodyError);
         Assert.Equal("Delivery interrupted; outcome unknown.", attempt.ErrorMessage);
         Assert.Equal(attempt.ErrorMessage, task.LastError);
         Assert.Null(task.WorkerId);
@@ -1097,7 +1363,7 @@ public class WebhookTaskServiceTests
     {
         Id = Guid.NewGuid(), EventType = "order.created", TargetUrl = "https://receiver.example.com/webhook",
         Payload = "{}", ContentType = "application/json; charset=utf-8", HttpMethod = "POST",
-        Status = HookStatus.Pending, MaxAttempts = 3
+        Status = HookStatus.Pending, MaxAttempts = 3, DeliveryTimeout = TimeSpan.FromSeconds(30)
     };
 
     private WebhookTask SetupRequestMapping(WebhookTaskAddRequest request)
@@ -1118,6 +1384,7 @@ public class WebhookTaskServiceTests
     {
         Id = Guid.NewGuid(), EventType = request.EventType, TargetUrl = request.TargetUrl, Payload = request.Payload,
         ContentType = "application/json; charset=utf-8", HttpMethod = request.HttpMethod, MaxAttempts = request.MaxAttempts,
+        DeliveryTimeout = request.DeliveryTimeout ?? TimeSpan.FromSeconds(30),
         IdempotencyKey = request.IdempotencyKey, ScheduleTime = request.ScheduleTime,
         Headers = request.Headers is null ? null : JsonSerializer.Serialize(request.Headers)
     };
@@ -1134,6 +1401,7 @@ public class WebhookTaskServiceTests
             case nameof(WebhookTaskAddRequest.HttpMethod): request.HttpMethod = "PUT"; break;
             case nameof(WebhookTaskAddRequest.MaxAttempts): request.MaxAttempts = 4; break;
             case nameof(WebhookTaskAddRequest.ScheduleTime): request.ScheduleTime = request.ScheduleTime!.Value.AddDays(1); break;
+            case nameof(WebhookTaskAddRequest.DeliveryTimeout): request.DeliveryTimeout = TimeSpan.FromSeconds(90); break;
             default: throw new ArgumentOutOfRangeException(nameof(field));
         }
     }
@@ -1216,7 +1484,7 @@ public class WebhookTaskServiceTests
     private void SetupHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
     {
         _httpClientFactory.Setup(x => x.CreateClient(It.IsAny<string>()))
-            .Returns(() => new HttpClient(new TestHttpMessageHandler(send)));
+            .Returns(() => new HttpClient(new TestHttpMessageHandler(send)) { Timeout = Timeout.InfiniteTimeSpan });
     }
 
     private static void AssertTaskTiming(WebhookTask task, HookStatus expectedStatus, TimeSpan delay)
@@ -1230,6 +1498,18 @@ public class WebhookTaskServiceTests
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request, ct);
+    }
+
+    private sealed class FailingHttpContent(Exception exception) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => Task.FromException(exception);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     #endregion

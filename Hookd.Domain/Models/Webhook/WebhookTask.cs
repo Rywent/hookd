@@ -36,6 +36,11 @@ public class WebhookTask
     /// </summary>
     public string? IdempotencyKey { get; set; }
 
+    /// <summary>
+    /// Per-attempt timeout, including response capture. Uses whole milliseconds.
+    /// </summary>
+    public TimeSpan DeliveryTimeout { get; set; }
+
     public string HttpMethod { get; set; } = "POST";
 
     public HookStatus Status { get; set; }

@@ -33,7 +33,7 @@ public interface IWebhookTaskService
 
     /// <summary>
     /// Stores the response as raw bytes without decoding its charset.
-    /// Storage failures propagate even after the receiver has returned an HTTP status.
+    /// Response capture failures are recorded separately from known HTTP delivery outcomes.
     /// </summary>
     Task<WebhookDeliveryResultResponse> SendWebhookAsync(WebhookTask webhookTask, Guid attemptId, CancellationToken ct = default);
     

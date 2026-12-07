@@ -2,6 +2,8 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using FluentValidation;
 using Hookd.Application.DTOs.Requests.Webhook;
+using Hookd.Application.Options;
+using Microsoft.Extensions.Options;
 
 namespace Hookd.Application.Validators.Webhook;
 
@@ -14,7 +16,7 @@ public class WebhookTaskAddRequestValidator : AbstractValidator<WebhookTaskAddRe
         "Proxy-Authorization", "Proxy-Authenticate"
     };
 
-    public WebhookTaskAddRequestValidator()
+    public WebhookTaskAddRequestValidator(IOptions<WebhookTaskTimeOutOptions> options)
     {
         RuleLevelCascadeMode = CascadeMode.Stop;
 
@@ -97,6 +99,12 @@ public class WebhookTaskAddRequestValidator : AbstractValidator<WebhookTaskAddRe
 
         RuleFor(x => x.MaxAttempts)
             .GreaterThanOrEqualTo(0).WithMessage("MaxAttempts cannot be negative");
+
+        RuleFor(x => x.DeliveryTimeout)
+            .GreaterThan(TimeSpan.Zero).WithMessage("DeliveryTimeout must be greater than zero")
+            .LessThanOrEqualTo(options.Value.MaxTimeout).WithMessage("DeliveryTimeout exceeds the configured maximum")
+            .Must(timeout => !timeout.HasValue || timeout.Value.Ticks % TimeSpan.TicksPerMillisecond == 0)
+            .WithMessage("DeliveryTimeout must use whole milliseconds");
 
         RuleFor(x => x.IdempotencyKey)
             .NotEmpty().WithMessage("IdempotencyKey cannot be empty")

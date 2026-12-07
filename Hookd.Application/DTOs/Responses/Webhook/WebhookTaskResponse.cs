@@ -21,6 +21,8 @@ public class WebhookTaskResponse
     
     public string? IdempotencyKey { get; set; }
 
+    public TimeSpan DeliveryTimeout { get; set; }
+
     public string HttpMethod { get; set; } = "POST";
     
     public HookStatus Status { get; set; }

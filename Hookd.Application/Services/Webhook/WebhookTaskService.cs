@@ -13,15 +13,17 @@ using Hookd.Application.Exceptions;
 using Hookd.Application.Interfaces;
 using Hookd.Application.Interfaces.Webhook;
 using Hookd.Application.Mapping.Webhook;
+using Hookd.Application.Options;
 using Hookd.Domain.Enums.Webhook;
 using Hookd.Domain.Interfaces.Webhook;
 using Hookd.Domain.Models.Webhook;
+using Microsoft.Extensions.Options;
 
 namespace Hookd.Application.Services.Webhook;
 
 public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
     IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage,
-    IValidator<PaginationRequest> paginationValidator)
+    IValidator<PaginationRequest> paginationValidator, IOptions<WebhookTaskTimeOutOptions> options)
     : IWebhookTaskService
 {
     /// <inheritdoc/>
@@ -53,6 +55,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
             attempt.DurationMs = null;
             attempt.ResponseBodyStorageKey = null;
             attempt.ResponseBodySizeBytes = null;
+            attempt.ResponseBodyError = null;
             attempt.ErrorMessage = errorMessage;
 
             webhookTask.UpdatedAt = now;
@@ -162,7 +165,8 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         };
     }
 
-    private WebhookTaskResponse GetIdempotentResponse(WebhookTask existingTask, WebhookTask requestedTask)
+    private WebhookTaskResponse GetIdempotentResponse(WebhookTask existingTask, WebhookTask requestedTask,
+        bool compareTimeout)
     {
         if (existingTask.EventType != requestedTask.EventType ||
             existingTask.TargetUrl != requestedTask.TargetUrl ||
@@ -172,7 +176,8 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
                 .Equals(MediaTypeHeaderValue.Parse(requestedTask.ContentType)) ||
             existingTask.HttpMethod != requestedTask.HttpMethod ||
             existingTask.MaxAttempts != requestedTask.MaxAttempts ||
-            existingTask.ScheduleTime != requestedTask.ScheduleTime)
+            existingTask.ScheduleTime != requestedTask.ScheduleTime ||
+            (compareTimeout && existingTask.DeliveryTimeout != requestedTask.DeliveryTimeout))
         {
             throw new IdempotencyConflictException(requestedTask.IdempotencyKey!);
         }
@@ -218,6 +223,8 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         ct.ThrowIfCancellationRequested();
         await validator.ValidateAndThrowAsync(request, ct);
 
+        var settings = options.Value;
+
         var webhookTask = mapper.Map<WebhookTask>(request);
         // Normalize before comparing requests that reuse an idempotency key.
         var contentType = MediaTypeHeaderValue.Parse(request.ContentType);
@@ -228,12 +235,14 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         webhookTask.ScheduleTime = request.ScheduleTime.HasValue
             ? ToDatabasePrecision(request.ScheduleTime.Value) : null;
 
+        webhookTask.DeliveryTimeout = request.DeliveryTimeout ?? settings.Timeout;
+
         if (webhookTask.IdempotencyKey is not null)
         {
             var existingTask = await taskRepository.GetByIdempotencyKeyAsync(webhookTask.IdempotencyKey, ct);
             if (existingTask is not null)
             {
-                return GetIdempotentResponse(existingTask, webhookTask);
+                return GetIdempotentResponse(existingTask, webhookTask, compareTimeout: request.DeliveryTimeout.HasValue);
             }
         }
 
@@ -258,7 +267,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
                 throw;
             }
 
-            return GetIdempotentResponse(existingTask, webhookTask);
+            return GetIdempotentResponse(existingTask, webhookTask, compareTimeout: request.DeliveryTimeout.HasValue);
         }
 
         return mapper.Map<WebhookTaskResponse>(webhookTask);
@@ -354,6 +363,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         attempt.StatusCode = (int?)result.StatusCode;
         attempt.IsSuccess = result.IsSuccess;
         attempt.ErrorMessage = TruncateForStorage(errorMessage, 2000);
+        attempt.ResponseBodyError = TruncateForStorage(result.ResponseBodyError, 2000);
         attempt.ResponseBodyStorageKey = result.StoredBody?.StorageKey;
         attempt.ResponseBodySizeBytes = result.StoredBody?.SizeBytes;
 
@@ -410,6 +420,8 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
 
         using var httpClient = httpClientFactory.CreateClient();
         
+        using var deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
         using var request = new HttpRequestMessage(
             new HttpMethod(webhookTask.HttpMethod),
             webhookTask.TargetUrl
@@ -427,16 +439,34 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
             request.Headers.Add(key, value);
         }
         
+        deliveryCts.CancelAfter(webhookTask.DeliveryTimeout);
         var stopwatch = Stopwatch.StartNew();
         
         try
         {
             using var response = await httpClient.SendAsync(request,
-                HttpCompletionOption.ResponseHeadersRead, ct);
+                HttpCompletionOption.ResponseHeadersRead, deliveryCts.Token);
 
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            
-            var stored = await responseBodyStorage.SaveAsync(attemptId, body, ct);
+            StoredBodyResponse? stored = null;
+            string? responseBodyError = null;
+
+            // Once headers are received, body capture must not erase the delivery outcome.
+            try
+            {
+                await using var body = await response.Content.ReadAsStreamAsync(deliveryCts.Token);
+                stored = await responseBodyStorage.SaveAsync(attemptId, body, deliveryCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                responseBodyError = deliveryCts.IsCancellationRequested
+                    ? "Response body capture exceeded the delivery timeout."
+                    : "Response body capture was canceled.";
+            }
+            catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException)
+            {
+                ct.ThrowIfCancellationRequested();
+                responseBodyError = exception.Message;
+            }
             
             stopwatch.Stop();
             
@@ -444,6 +474,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
             {
                 StatusCode = response.StatusCode,
                 StoredBody = stored,
+                ResponseBodyError = responseBodyError,
                 ErrorKind = WebhookDeliveryErrorKind.None,
                 ElapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds 
             };
