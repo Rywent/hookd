@@ -3,11 +3,13 @@ using Hookd.Application.DTOs.Requests.Webhook;
 using Hookd.Application.DTOs.Responses;
 using Hookd.Application.DTOs.Responses.Webhook;
 using Hookd.Application.Interfaces.Webhook;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Hookd.API.Controllers;
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class WebhookTasksController(IWebhookTaskService webhookTaskService) : ControllerBase
 {

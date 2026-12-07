@@ -1,4 +1,5 @@
 using FluentValidation;
+using Hookd.API.Authentication;
 using Hookd.API.BackgroundServices.webhook;
 using Hookd.API.Extensions;
 using Hookd.API.Options;
@@ -12,6 +13,7 @@ using Hookd.Infrastructure.Option;
 using Hookd.Infrastructure.Storage;
 using Hookd.Persistence;
 using Hookd.Persistence.Repositories.Webhook;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -50,6 +52,19 @@ try
         .Validate(settings => !string.IsNullOrWhiteSpace(settings.RootPath),
             "ResponseBodyStorage:RootPath must be specified.")
         .ValidateOnStart();
+
+    builder.Services.AddOptions<ApiKeyOptions>()
+        .Bind(configuration.GetSection(ApiKeyOptions.SectionName))
+        .Validate(settings => !string.IsNullOrWhiteSpace(settings.Key) && settings.Key.Length >= 32,
+            "ApiKey:Key must contain at least 32 characters. Generate a random key with ApiKeyProvider.")
+        .ValidateOnStart();
+
+    // Authentication
+    builder.Services.AddSingleton<ApiKeyProvider>();
+    builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
+        .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+            ApiKeyAuthenticationHandler.SchemeName, _ => { });
+    builder.Services.AddAuthorization();
 
     // HTTP client
     // Redirects can change the destination and forward caller-supplied headers.
@@ -106,6 +121,9 @@ try
 
     var app = builder.Build();
 
+    // Validate the API key before applying database migrations.
+    _ = app.Services.GetRequiredService<IOptions<ApiKeyOptions>>().Value;
+
     // API documentation
     if (app.Environment.IsDevelopment())
     {
@@ -115,6 +133,8 @@ try
     // Middleware
     app.UseGlobalExceptionHandler();
     app.UseHttpsRedirection();
+    app.UseAuthentication();
+    app.UseAuthorization();
 
     // Endpoints
     app.MapHealthChecks("/health");
