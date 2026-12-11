@@ -18,7 +18,7 @@ Tasks can also be **scheduled for a later time**.
 Response bodies are stored as **raw bytes in files** and can be downloaded by
 delivery attempt ID. No text decoding or truncation is applied.
 
-Hookd is designed to run as a **separate Docker container** on **your own infrastructure**.
+Hookd runs as a **separate Docker container** on **your own infrastructure**.
 Your backend submits delivery tasks through **Hookd's HTTP API**.
 
 ## How it works
@@ -212,7 +212,89 @@ The project follows **Clean Architecture**.
 * **Validation**: FluentValidation
 * **Logging**: Serilog
 
+## Run with Docker
+
+Requires Docker with Compose and OpenSSL. Run from the repository root:
+
+```sh
+sh docker/setup-secrets.sh
+docker compose up -d --build --wait
+```
+
+The setup script creates random credentials in `.secrets/`. Running it again keeps
+the existing values. These files stay outside Git and the image. Keep them with
+your backups: replacing a password file does not change the password in an
+existing database.
+
+The API listens on **http://127.0.0.1:5072**. PostgreSQL is available only inside
+the Compose network. Hookd runs as a non-root user, and the application database
+role has no superuser, role creation or database creation privileges.
+
+```sh
+curl http://127.0.0.1:5072/health
+docker compose logs -f api
+```
+
+`/health` is a liveness check. All webhook endpoints require the `X-Api-Key`
+header. For example:
+
+```sh
+curl -H "X-Api-Key: $(cat .secrets/api_key)" \
+  "http://127.0.0.1:5072/api/WebhookTasks/attempts?date=2026-12-11"
+```
+
+Compose mounts the key and database connection as read-only secret files.
+Hookd reads them from `/run/secrets`; local User Secrets are not used in the
+container. The private `.secrets` directory has mode `700`. Individual files have
+mode `444` so the non-root container processes can read their assigned mounts.
+Secret contents must not have a trailing newline; the setup script handles this.
+
+**Settings**
+
+Edit `docker/appsettings.Production.json` to configure workers, timeouts, response
+storage and logging. Apply changes with:
+
+```sh
+docker compose up -d --force-recreate --wait api
+```
+
+Copy `.env.example` to `.env` if you need a different host port, configuration
+file or secrets directory. For a custom secrets directory, pass the same path to
+`sh docker/setup-secrets.sh /your/secrets/directory`.
+The two `HOOKD_*SUBNET` values select private Docker subnets. Change them in
+`.env` if they overlap an existing network on your server.
+
+The default deployment is intended for private access. HTTPS redirection is
+disabled inside the container. Use an SSH tunnel to a test server, or terminate
+HTTPS at a reverse proxy before exposing the API. Only submit trusted destination
+URLs until an outbound destination policy is implemented.
+
+Inside the container, `localhost` refers to Hookd itself. To reach a receiver on
+the Docker host, use `host.docker.internal` and the receiver's published port.
+
+**Persistence and updates**
+
+Named volumes keep PostgreSQL data, response files and logs across container
+recreation. File logs rotate at 10 MiB and retain seven files. Docker container
+logs are also bounded. EF Core migrations run automatically before the API starts.
+
+```sh
+docker compose build --pull
+docker compose up -d --wait
+```
+
+`docker compose down` stops and removes the containers but keeps the volumes.
+Adding `--volumes` deletes the database, stored responses and logs. Back up the
+database, response storage and matching secret files before updates. Changing
+the PostgreSQL major version requires a database upgrade, not just an image tag change.
+
+Run one Hookd application instance per database. `WorkerCount` controls concurrent
+delivery loops inside that instance; startup recovery assumes exclusive access.
+
 ## HTTP API
+
+Send the installation's API key in the `X-Api-Key` header. Missing or invalid keys
+return **401**.
 
 | Method | Route | Description |
 | --- | --- | --- |
@@ -239,6 +321,10 @@ The API returns **201 Created** with the task and its URL in the `Location` head
 Delivery runs in the background. `payload` is a string containing the request body.
 The default HTTP method is POST and the default content type is JSON with UTF-8.
 Use `scheduleTime` with a UTC timestamp to delay the first attempt.
+An optional `deliveryTimeout`, such as `"00:01:30"`, sets the deadline for each
+attempt, including response reading and storage. Omit it to use the configured
+default. Values must be positive, use whole milliseconds and not exceed the
+configured maximum.
 
 An optional **idempotency key** prevents duplicate task creation. Reusing the key
 with the same normalized request returns the existing task; different parameters
@@ -274,12 +360,18 @@ The body endpoint streams the saved bytes as `application/octet-stream`, with
 `{attemptId}.body` as the download name. The receiver's original HTTP status is
 available in attempt history.
 
+Response capture is limited by the configured timeout and maximum body size.
+Failed captures leave no partial file and are reported in `responseBodyError` in
+attempt history. A known successful HTTP response remains successful even if its
+body could not be saved; retry decisions still follow the HTTP delivery result.
+
 Invalid requests return **400**. Missing tasks, attempts or saved bodies return
 **404**. Errors use `ProblemDetails`; validation responses include field errors.
 
 ## Configuration
 
-Worker and storage settings are in `Hookd.API/appsettings.json`.
+Defaults are in `Hookd.API/appsettings.json`. Docker deployments override them
+through `docker/appsettings.Production.json`. Settings are read at startup.
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -287,7 +379,15 @@ Worker and storage settings are in `Hookd.API/appsettings.json`.
 | `WebhookDelivery:BatchSize` | `5` | Candidates read per worker batch. |
 | `WebhookDelivery:IdleDelay` | `00:00:05` | Wait between empty batches. |
 | `WebhookDelivery:RetryDelay` | `00:00:30` | Delay for retries and interrupted deliveries recovered at startup. |
+| `WebhookTaskTimeOut:Timeout` | `00:00:30` | Per-attempt timeout assigned when a task omits it. |
+| `WebhookTaskTimeOut:MaxTimeout` | `00:05:00` | Maximum timeout accepted when creating a task. |
 | `ResponseBodyStorage:RootPath` | `data/responses` | Directory for saved response bodies. |
+| `ResponseBodyStorage:MaxResponseBodyBytes` | `67108864` | Maximum complete response body size, in bytes (64 MiB). |
+| `HttpsRedirection:Enabled` | `true` | HTTPS redirection; disabled in the private Docker deployment. |
+
+`ApiKey:Key` and `ConnectionStrings:DefaultConnection` come from secret storage.
+In Development, use .NET User Secrets. In Compose, use the generated secret files;
+their values override other configuration sources for the same keys.
 
 Each worker sends one request at a time. Increasing `BatchSize` does not increase
 HTTP concurrency. Existing retry timestamps are not changed when `RetryDelay` changes.

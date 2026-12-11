@@ -1,0 +1,104 @@
+services:
+  api:
+    image: hookd:${HOOKD_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HOOKD_BIND_ADDRESS:-127.0.0.1}:${HOOKD_PORT:-5072}:8080"
+    volumes:
+      - responses:/app/data/responses
+      - logs:/app/logs
+      - type: bind
+        source: ${HOOKD_CONFIG_FILE:-./docker/appsettings.Production.json}
+        target: /app/appsettings.Production.json
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - source: api_key
+        target: ApiKey__Key
+      - source: database_connection
+        target: ConnectionStrings__DefaultConnection
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - database
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hookd
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - type: bind
+        source: ./docker/postgres-init.sql
+        target: /docker-entrypoint-initdb.d/10-hookd.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - postgres_password
+      - hookd_database_password
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d hookd"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+  responses:
+  logs:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${HOOKD_NETWORK_SUBNET:-172.30.240.0/24}
+  database:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HOOKD_DATABASE_SUBNET:-172.30.241.0/24}
+
+secrets:
+  api_key:
+    file: ${HOOKD_SECRETS_DIR:-./.secrets}/api_key
+  database_connection:
+    file: ${HOOKD_SECRETS_DIR:-./.secrets}/database_connection
+  postgres_password:
+    file: ${HOOKD_SECRETS_DIR:-./.secrets}/postgres_password
+  hookd_database_password:
+    file: ${HOOKD_SECRETS_DIR:-./.secrets}/hookd_database_password

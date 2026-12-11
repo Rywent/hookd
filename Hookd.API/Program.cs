@@ -28,6 +28,7 @@ try
     Log.Information("Starting application...");
 
     var builder = WebApplication.CreateBuilder(args);
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true);
     var configuration = builder.Configuration;
 
     // Logging
@@ -149,7 +150,10 @@ try
 
     // Middleware
     app.UseGlobalExceptionHandler();
-    app.UseHttpsRedirection();
+    if (configuration.GetValue("HttpsRedirection:Enabled", true))
+    {
+        app.UseHttpsRedirection();
+    }
     app.UseAuthentication();
     app.UseAuthorization();
 
