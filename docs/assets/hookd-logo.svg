@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="88" viewBox="0 0 304 88" role="img" aria-labelledby="title">
+  <title id="title">Hookd</title>
+  <g fill="none" stroke="#2563eb" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 18V70M16 44H62M62 18V54C62 64 56 70 46 70" />
+  </g>
+  <text x="92" y="69" fill="#2563eb" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="68" font-weight="700" letter-spacing="-2" textLength="200" lengthAdjust="spacingAndGlyphs">Hookd</text>
+</svg>

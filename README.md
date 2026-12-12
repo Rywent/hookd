@@ -1,8 +1,51 @@
-# Hookd
+<h1 align="center">
+  <img src="docs/assets/hookd-logo.svg" alt="Hookd" width="320" />
+</h1>
 
-Hookd (Hook Dispatcher) sends outgoing webhooks for your backend. Submit a delivery
-task through the API; workers send the request and record the result. It runs on
-your own server with PostgreSQL and file storage for response bodies.
+<p align="center">Self-hosted webhook delivery</p>
+
+<p align="center">
+  <a href="https://github.com/Rywent/hookd/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Rywent/hookd?style=flat-square&amp;label=release&amp;labelColor=0b1426&amp;color=1d4e89" alt="Latest Hookd release" />
+  </a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/C%23-14-512BD4?style=flat-square&amp;labelColor=0b1426" alt="C# 14" />
+  <img src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&amp;logo=dotnet&amp;logoColor=white&amp;labelColor=0b1426" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/ASP.NET%20Core-10-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="ASP.NET Core 10" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/PostgreSQL-18-416995?style=flat-square&amp;logo=postgresql&amp;logoColor=white&amp;labelColor=0b1426" alt="PostgreSQL 18" />
+  <img src="https://img.shields.io/badge/EF%20Core-10-512BD4?style=flat-square&amp;labelColor=0b1426" alt="Entity Framework Core 10" />
+  <img src="https://img.shields.io/badge/Docker%20Compose-1d63ed?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose" />
+  <img src="https://img.shields.io/badge/OpenAPI-1d4e89?style=flat-square" alt="OpenAPI" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/AutoMapper-17-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="AutoMapper 17" />
+  <img src="https://img.shields.io/badge/FluentValidation-12-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="FluentValidation 12" />
+  <img src="https://img.shields.io/badge/Serilog-4-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="Serilog 4" />
+  <img src="https://img.shields.io/badge/xUnit-2-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="xUnit 2" />
+  <img src="https://img.shields.io/badge/Moq-4-1d4e89?style=flat-square&amp;labelColor=0b1426" alt="Moq 4" />
+</p>
+
+<p align="center">
+  <a href="docs/deployment/README.md"><strong>Get started</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/api/README.md">HTTP API</a>
+  &nbsp;·&nbsp;
+  <a href="docs/configuration/README.md">Configuration</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">MIT License</a>
+</p>
+
+---
+
+Your backend submits delivery tasks through the API. Hookd stores them in
+PostgreSQL, sends each HTTP request and records the result. Response bodies are
+saved as files and can be downloaded by attempt ID.
 
 ## Features
 
@@ -13,6 +56,18 @@ your own server with PostgreSQL and file storage for response bodies.
 - Response body downloads without text decoding.
 - Per-task timeouts, response size limits and configurable destination blocking.
 - API key authentication.
+
+## Create a task
+
+Submit this body to `POST /api/WebhookTasks` with your `X-Api-Key` header:
+
+```json
+{
+  "eventType": "order.created",
+  "targetUrl": "https://receiver.example.com/webhooks/orders",
+  "payload": "{\"orderId\":123}"
+}
+```
 
 ## How it works
 
@@ -69,8 +124,3 @@ The project follows Clean Architecture:
 | `Hookd.Infrastructure` | Response body file storage. |
 | `Hookd.API` | Endpoints, authentication, DI and background workers. |
 | `Hookd.Tests` | Unit tests. |
-
-## Stack
-
-.NET 10 / ASP.NET Core, PostgreSQL, Entity Framework Core, AutoMapper,
-FluentValidation, Serilog and xUnit.
