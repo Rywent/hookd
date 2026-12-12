@@ -31,16 +31,18 @@ try
     builder.Configuration.AddKeyPerFile("/run/secrets", optional: true);
     var configuration = builder.Configuration;
 
-    // Logging
     builder.Host.UseSerilog((context, services, loggerConfiguration) => loggerConfiguration
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services));
 
-    // Framework services
     builder.Services.AddControllers();
     builder.Services.AddOpenApi();
 
-    // Options
+    builder.Services.AddSingleton<IValidateOptions<WebhookDestinationOptions>, WebhookDestinationOptionsValidator>();
+    builder.Services.AddOptions<WebhookDestinationOptions>()
+        .Bind(configuration.GetSection(WebhookDestinationOptions.SectionName))
+        .ValidateOnStart();
+
     builder.Services.AddOptions<WebhookDeliveryOptions>()
         .Bind(configuration.GetSection(WebhookDeliveryOptions.SectionName))
         .Validate(settings => settings.WorkerCount > 0, "WorkerCount must be greater than zero.")
@@ -73,14 +75,12 @@ try
             "ApiKey:Key must contain at least 32 characters. Generate a random key with ApiKeyProvider.")
         .ValidateOnStart();
 
-    // Authentication
     builder.Services.AddSingleton<ApiKeyProvider>();
     builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
         .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
             ApiKeyAuthenticationHandler.SchemeName, _ => { });
     builder.Services.AddAuthorization();
 
-    // HTTP client
     // Redirects can change the destination and forward caller-supplied headers.
     // Receiver cookies must not leak into unrelated deliveries.
     builder.Services.AddHttpClient(Options.DefaultName)
@@ -92,19 +92,15 @@ try
             UseCookies = false
         });
 
-    // Health checks
     builder.Services.AddHealthChecks();
 
-    // Mapping
     builder.Services.AddAutoMapper(cfg =>
     {
         cfg.AddProfile<WebhookTaskProfile>();
     });
 
-    // Validation
     builder.Services.AddValidatorsFromAssemblyContaining<WebhookTaskAddRequestValidator>();
 
-    // Database
     var connectionString = configuration.GetConnectionString("DefaultConnection");
 
     if (string.IsNullOrWhiteSpace(connectionString))
@@ -118,37 +114,33 @@ try
         options.UseNpgsql(connectionString);
     });
 
-    // Repositories
     builder.Services.AddScoped<IWebhookTaskRepository, WebhookTaskRepository>();
     builder.Services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
 
-    // Application services
+    builder.Services.AddSingleton<WebhookDestinationPolicy>();
     builder.Services.AddScoped<IWebhookTaskService, WebhookTaskService>();
 
     // A second context would not contain the changes tracked by the repositories.
     builder.Services.AddScoped<IUnitOfWork>(provider =>
         provider.GetRequiredService<HookdDbContext>());
 
-    // Infrastructure services
     builder.Services.AddScoped<IWebhookResponseBodyStorage, FileWebhookResponseBodyStorage>();
 
-    // Background services
     builder.Services.AddHostedService<WebhookDeliveryBackgroundService>();
 
     var app = builder.Build();
 
     // Validate configuration before applying database migrations.
+    _ = app.Services.GetRequiredService<IOptions<WebhookDestinationOptions>>().Value;
     _ = app.Services.GetRequiredService<IOptions<ApiKeyOptions>>().Value;
     _ = app.Services.GetRequiredService<IOptions<WebhookTaskTimeOutOptions>>().Value;
     _ = app.Services.GetRequiredService<IOptions<ResponseBodyStorageOptions>>().Value;
 
-    // API documentation
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
     }
 
-    // Middleware
     app.UseGlobalExceptionHandler();
     if (configuration.GetValue("HttpsRedirection:Enabled", true))
     {
@@ -157,11 +149,9 @@ try
     app.UseAuthentication();
     app.UseAuthorization();
 
-    // Endpoints
     app.MapHealthChecks("/health");
     app.MapControllers();
     
-    // migrations
     using (var scope = app.Services.CreateScope())
     {
         var dbContext = scope.ServiceProvider.GetRequiredService<HookdDbContext>();

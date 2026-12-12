@@ -3,7 +3,7 @@ namespace Hookd.Application.DTOs.Responses.Webhook;
 public class StoredBodyResponse
 {
     /// <summary>
-    /// A file name relative to the configured storage root, not an absolute path.
+    /// File name relative to the storage root.
     /// </summary>
     public string StorageKey { get; set; } = string.Empty;
 

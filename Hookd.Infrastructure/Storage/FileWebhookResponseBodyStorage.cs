@@ -57,6 +57,7 @@ public partial class FileWebhookResponseBodyStorage(
                 {
                     var remaining = settings.MaxResponseBodyBytes - copiedBytes;
 
+                    // Probe one byte beyond the limit to distinguish EOF from an oversized body.
                     var bytesToRead = remaining >= buffer.Length
                         ? buffer.Length
                         : (int)remaining + 1;

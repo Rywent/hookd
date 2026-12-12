@@ -42,6 +42,8 @@ public class WebhookTaskServiceTests
 
     private readonly WebhookTaskTimeOutOptions _settings = new();
 
+    private readonly WebhookDestinationOptions _destinationSettings = new();
+
     private readonly WebhookTaskService _service;
 
     private readonly List<Mock<IUnitOfWorkTransaction>> _transactions = [];
@@ -91,7 +93,8 @@ public class WebhookTaskServiceTests
             _httpClientFactory.Object,
             _responseBodyStorage.Object,
             _paginationValidator.Object,
-            Options.Create(_settings)
+            Options.Create(_settings),
+            new WebhookDestinationPolicy(Options.Create(_destinationSettings))
         );
     }
     
@@ -367,6 +370,21 @@ public class WebhookTaskServiceTests
     #region AddAsync
 
     [Fact]
+    public async Task AddAsync_ShouldRejectBlockedDestinationBeforeMappingOrSaving()
+    {
+        _destinationSettings.BlockedOrigins = ["https://receiver.example.com"];
+
+        var exception = await Assert.ThrowsAsync<ValidationException>(() => _service.AddAsync(CreateRequest()));
+
+        var error = Assert.Single(exception.Errors);
+        Assert.Equal(nameof(WebhookTaskAddRequest.TargetUrl), error.PropertyName);
+        Assert.Equal("Destination is blocked by configuration.", error.ErrorMessage);
+        Assert.Empty(_mapper.Invocations);
+        Assert.Empty(_taskRepository.Invocations);
+        _unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
     public async Task AddAsync_ShouldSavePendingTaskWithNormalizedDefaults()
     {
         var request = CreateRequest();
@@ -613,6 +631,23 @@ public class WebhookTaskServiceTests
     #region SendWebhookAsync
 
     [Fact]
+    public async Task SendWebhookAsync_ShouldRejectBlockedDestinationWithoutCreatingHttpClient()
+    {
+        _destinationSettings.BlockedOrigins = ["https://receiver.example.com"];
+
+        var result = await _service.SendWebhookAsync(CreateTask(), Guid.NewGuid());
+
+        Assert.Equal(WebhookDeliveryErrorKind.BlockedDestination, result.ErrorKind);
+        Assert.Equal("Destination is blocked by configuration.", result.ErrorMessage);
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.StatusCode);
+        Assert.Null(result.StoredBody);
+        Assert.Equal(0, result.ElapsedMilliseconds);
+        Assert.Empty(_httpClientFactory.Invocations);
+        Assert.Empty(_responseBodyStorage.Invocations);
+    }
+
+    [Fact]
     public async Task SendWebhookAsync_ShouldSendUtf8RequestAndStoreRawResponse()
     {
         var task = CreateTask();
@@ -799,6 +834,41 @@ public class WebhookTaskServiceTests
     #endregion
 
     #region ProcessTasksAsync
+
+    [Fact]
+    public async Task ProcessTasksAsync_ShouldFailBlockedTaskWithoutRetryAndContinueBatch()
+    {
+        var blocked = CreateTask();
+        blocked.TargetUrl = "http://api:8080/api/webhooktasks";
+        var allowed = CreateTask();
+        var workerId = Guid.NewGuid();
+        _destinationSettings.BlockedOrigins = ["http://api:8080"];
+        SetupClaimedTask(blocked, workerId);
+        SetupClaimedTask(allowed, workerId);
+        SetupBatch([blocked, allowed]);
+        SetupStoredBody();
+        SetupHttpResponse(200);
+
+        var count = await _service.ProcessTasksAsync(5, workerId, TimeSpan.FromSeconds(7));
+
+        Assert.Equal(2, count);
+        Assert.Equal(HookStatus.Failed, blocked.Status);
+        Assert.Equal(1, blocked.AttemptCount);
+        Assert.Null(blocked.WorkerId);
+        Assert.Null(blocked.NextAttemptAt);
+        Assert.NotNull(blocked.FailureAt);
+        Assert.Null(blocked.LastStatusCode);
+        Assert.Equal("Destination is blocked by configuration.", blocked.LastError);
+        var attempt = Assert.Single(_createdAttempts, x => x.WebhookTaskId == blocked.Id);
+        Assert.False(attempt.IsSuccess);
+        Assert.NotNull(attempt.FinishedAt);
+        Assert.Null(attempt.StatusCode);
+        Assert.Null(attempt.ResponseBodyStorageKey);
+        Assert.Equal(blocked.LastError, attempt.ErrorMessage);
+        Assert.Equal(HookStatus.Succeeded, allowed.Status);
+        _httpClientFactory.Verify(x => x.CreateClient(It.IsAny<string>()), Times.Once());
+        _unitOfWork.Verify(x => x.SaveChangesAsync(CancellationToken.None), Times.Exactly(4));
+    }
 
     [Fact]
     public async Task ProcessTasksAsync_ShouldReturnZeroWithoutStartingTransactionForEmptyBatch()

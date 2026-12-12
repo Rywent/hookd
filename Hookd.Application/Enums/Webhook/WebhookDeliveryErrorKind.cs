@@ -1,13 +1,15 @@
 namespace Hookd.Application.Enums.Webhook;
 
-/// <summary>
-/// Classifies transport failures independently of HTTP status codes.
-/// </summary>
 public enum WebhookDeliveryErrorKind
 {
+    /// <summary>
+    /// No transport or policy error; the HTTP status may still indicate failure.
+    /// </summary>
     None,
 
     Network,
 
-    Timeout
+    Timeout,
+
+    BlockedDestination
 }

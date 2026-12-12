@@ -23,7 +23,8 @@ namespace Hookd.Application.Services.Webhook;
 
 public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, IWebhookDeliveryAttemptRepository deliveryAttemptRepository, IMapper mapper, IUnitOfWork unitOfWork,
     IValidator<WebhookTaskAddRequest> validator, IHttpClientFactory httpClientFactory, IWebhookResponseBodyStorage responseBodyStorage,
-    IValidator<PaginationRequest> paginationValidator, IOptions<WebhookTaskTimeOutOptions> options)
+    IValidator<PaginationRequest> paginationValidator, IOptions<WebhookTaskTimeOutOptions> options,
+    WebhookDestinationPolicy destinationPolicy)
     : IWebhookTaskService
 {
     /// <inheritdoc/>
@@ -223,6 +224,10 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         ct.ThrowIfCancellationRequested();
         await validator.ValidateAndThrowAsync(request, ct);
 
+        if (destinationPolicy.IsBlocked(new Uri(request.TargetUrl, UriKind.Absolute)))
+            throw new ValidationException([new ValidationFailure(nameof(request.TargetUrl),
+                "Destination is blocked by configuration.")]);
+
         var settings = options.Value;
 
         var webhookTask = mapper.Map<WebhookTask>(request);
@@ -418,6 +423,16 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
         ArgumentNullException.ThrowIfNull(webhookTask);
         ct.ThrowIfCancellationRequested();
 
+        // A stored task may have been allowed before the configuration changed.
+        if (destinationPolicy.IsBlocked(new Uri(webhookTask.TargetUrl, UriKind.Absolute)))
+        {
+            return new WebhookDeliveryResultResponse
+            {
+                ErrorKind = WebhookDeliveryErrorKind.BlockedDestination,
+                ErrorMessage = "Destination is blocked by configuration."
+            };
+        }
+
         using var httpClient = httpClientFactory.CreateClient();
         
         using var deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -507,7 +522,7 @@ public partial class WebhookTaskService(IWebhookTaskRepository taskRepository, I
 
     
     /// <summary>
-    /// Truncates sub-microsecond ticks so idempotency comparisons match PostgreSQL values.
+    /// Matches PostgreSQL's microsecond precision for idempotency checks.
     /// </summary>
     private static DateTime ToDatabasePrecision(DateTime value)
     {

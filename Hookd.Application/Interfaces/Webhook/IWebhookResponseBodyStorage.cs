@@ -5,10 +5,9 @@ namespace Hookd.Application.Interfaces.Webhook;
 public interface IWebhookResponseBodyStorage
 {
     /// <summary>
-    /// A successful result must refer to the complete body, never a partial copy.
-    /// Bodies exceeding the configured size limit are rejected.
+    /// Saves only complete bodies within the configured size limit.
     /// </summary>
-    /// <param name="body">The caller retains ownership of the stream; saving must leave it open.</param>
+    /// <param name="body">Owned by the caller; left open after saving.</param>
     Task<StoredBodyResponse> SaveAsync(Guid attemptId, Stream body ,CancellationToken ct = default);
 
     /// <summary>

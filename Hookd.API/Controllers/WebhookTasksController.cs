@@ -13,7 +13,6 @@ namespace Hookd.API.Controllers;
 [Route("api/[controller]")]
 public class WebhookTasksController(IWebhookTaskService webhookTaskService) : ControllerBase
 {
-    // GET api/WebhookTasks/id
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<WebhookTaskResponse>> GetById(Guid id, CancellationToken ct = default)
     {
@@ -22,7 +21,6 @@ public class WebhookTasksController(IWebhookTaskService webhookTaskService) : Co
         return Ok(webhookTask);
     }
     
-    // GET /api/WebhookTasks/attempts/{attemptId}/body
     [HttpGet("attempts/{attemptId:guid}/body")]
     public async Task<IActionResult> GetAttemptBody(Guid attemptId, CancellationToken ct = default)
     {
@@ -35,7 +33,6 @@ public class WebhookTasksController(IWebhookTaskService webhookTaskService) : Co
     
     
     
-    // GET api/WebhookTasks/attempts/webhookId
     [HttpGet("attempts/{webhookId:guid}")]
     public async Task<ActionResult<PagedResponse<WebhookTaskDeliveryResponse>>> GetAttemptsByTaskId(Guid webhookId,
         [FromQuery] PaginationRequest pagination, CancellationToken ct = default)
@@ -48,7 +45,6 @@ public class WebhookTasksController(IWebhookTaskService webhookTaskService) : Co
     }
 
 
-    // GET api/WebhookTasks/attempts?date=2026-12-01
     [HttpGet("attempts")]
     public async Task<ActionResult<PagedResponse<WebhookTaskDeliveryResponse>>> GetAttemptsByDate([FromQuery, BindRequired] DateOnly date,
         [FromQuery] PaginationRequest pagination, CancellationToken ct = default)
@@ -60,7 +56,6 @@ public class WebhookTasksController(IWebhookTaskService webhookTaskService) : Co
         return Ok(response);
     }
 
-    // GET /api/WebhookTasks/{webhookId}/attempts?date=2026-12-01
     [HttpGet("{webhookId:guid}/attempts")]
     public async Task<ActionResult<PagedResponse<WebhookTaskDeliveryResponse>>> GetAttemptsByTaskIdAndDate(Guid webhookId, [FromQuery, BindRequired] DateOnly date,
         [FromQuery] PaginationRequest pagination, CancellationToken ct = default)
@@ -72,7 +67,6 @@ public class WebhookTasksController(IWebhookTaskService webhookTaskService) : Co
         return Ok(response);
     }
     
-    // POST: api/WebhookTasks/
     [HttpPost]
     public async Task<ActionResult<WebhookTaskResponse>> CreateWebhookTask(WebhookTaskAddRequest request, CancellationToken ct)
     {

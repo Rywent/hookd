@@ -3,7 +3,7 @@ using Hookd.Domain.Models.Webhook;
 namespace Hookd.Application.Exceptions;
 
 /// <summary>
-/// Internal signal used to re-read a task after a database unique-key race.
+/// Allows task creation to recover from an idempotency-key uniqueness race.
 /// </summary>
 public class DuplicateIdempotencyKeyException : ConflictException
 {

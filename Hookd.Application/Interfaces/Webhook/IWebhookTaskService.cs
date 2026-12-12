@@ -37,6 +37,9 @@ public interface IWebhookTaskService
     /// </summary>
     Task<WebhookDeliveryResultResponse> SendWebhookAsync(WebhookTask webhookTask, Guid attemptId, CancellationToken ct = default);
     
+    /// <summary>
+    /// The caller owns the returned stream.
+    /// </summary>
     Task<Stream> GetResponseBodyAsync(Guid attemptId, CancellationToken ct = default);
 
     Task<PagedResponse<WebhookTaskDeliveryResponse>> GetAttemptsByTaskIdAsync(Guid webhookId, PaginationRequest pagination, CancellationToken ct = default);

@@ -17,7 +17,7 @@ public enum HookStatus
     Succeeded,
 
     /// <summary>
-    /// Terminal after a permanent HTTP error or exhausted attempts.
+    /// Permanent delivery failure, blocked destination or exhausted attempt limit.
     /// </summary>
     Failed
 }

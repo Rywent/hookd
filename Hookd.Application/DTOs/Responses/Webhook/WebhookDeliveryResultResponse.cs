@@ -8,7 +8,7 @@ public class WebhookDeliveryResultResponse
     public HttpStatusCode? StatusCode { get; init; }
     
     /// <summary>
-    /// Null if response storage was not confirmed; an empty response produces a zero-byte file.
+    /// Null unless the complete body was saved; an empty response has a zero-byte file.
     /// </summary>
     public StoredBodyResponse? StoredBody { get; init; }
 
@@ -19,7 +19,7 @@ public class WebhookDeliveryResultResponse
     public WebhookDeliveryErrorKind ErrorKind { get; init; }
     
     /// <summary>
-    /// Includes response reading and storage, not only HTTP header latency.
+    /// Includes reading and saving the response body.
     /// </summary>
     public double ElapsedMilliseconds { get; init; }
 

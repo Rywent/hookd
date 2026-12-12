@@ -3,18 +3,14 @@ using Hookd.Domain.Enums.Webhook;
 namespace Hookd.Domain.Models.Webhook;
 
 /// <summary>
-/// Represents a webhook delivery task containing HTTP request
-/// parameters, delivery state, and retry settings.
-/// </summary>
-/// <remarks>
 /// All task timestamps are UTC.
-/// </remarks>
+/// </summary>
 public class WebhookTask
 {
     public Guid Id { get; set; }
 
     /// <summary>
-    /// A claim owner, not a liveness indicator. Null means no worker holds the task.
+    /// Null when unclaimed. An assigned worker ID does not guarantee the worker is still running.
     /// </summary>
     public Guid? WorkerId { get; set; }
 
